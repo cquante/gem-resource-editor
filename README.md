@@ -22,8 +22,8 @@ and mouse cursors the way the AES of EmuTOS puts them on the screen.
 | Strings, alerts, TEDINFOs | yes | yes |
 | Menus, dialogs | yes | position, size, flags, state, colors, texts |
 
-Objects of dialogs and menus can be added, deleted and rearranged; whole trees,
-images and free strings cannot be added or deleted yet.
+Dialogs, menus, alerts, strings and images can be created, duplicated and deleted, as can the objects in dialogs and
+menus. New files can be made from scratch. Names for new elements and header files cannot be created yet.
 
 Supported: the Atari format (big-endian), PC GEM (little-endian), the large format with 32-bit offsets and the
 color icon extension. Name files (`.HRD`, `.DEF`, `.RSD`, `.DFN`, `.RSO`, `.RSM`) next to the RSC are read.
@@ -57,6 +57,15 @@ click replaces it; a double click or a change keeps it.
 
 **Changes live in the node, not in the editor.** A tab can be closed at any time without losing anything; even the
 undo history stays. Changed nodes are marked with a dot ●. “Save” brings the changes into the file.
+
+### New files and elements
+
+“File → New …” starts an empty resource. New elements are added with “Edit → New element”, the button in the overview of a
+category or the context menu of the tree, which also duplicates and deletes (Del).
+
+Deleting only marks the node: it is crossed out and can be restored until the file is saved. Images that an object still
+shows cannot be deleted. TEDINFOs come and go with their objects. Whatever follows a deleted tree, string or image moves up
+by one number; names in name files are carried along as described under “Dialogs and menus”.
 
 ### Images
 
@@ -131,6 +140,7 @@ Qt runs without a window, and the editor's settings are left untouched.
 | `src/writer.py` | writing changes into the RSC file |
 | `src/imageeditor.py`, `src/canvas.py`, `src/pixels.py` | pixel editor, canvas, pixel operations |
 | `src/objecteditor.py` | editor for dialogs and menus |
+| `src/create.py` | empty files, new and copied elements |
 | `src/objtree.py` | structure of object trees: add, delete, move, menus |
 | `src/namefiles.py` | carries object numbers in name files along |
 | `src/texteditors.py` | editors for strings, alerts and TEDINFOs |

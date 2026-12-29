@@ -22,8 +22,9 @@ und Mauszeiger so, wie das AES von EmuTOS sie auf den Bildschirm bringt.
 | Strings, Alerts, TEDINFOs | ja | ja |
 | Menüs, Dialoge | ja | Lage, Größe, Flags, Status, Farben, Texte |
 
-Objekte in Dialogen und Menüs lassen sich hinzufügen, löschen und umordnen;
-ganze Bäume, Bilder und freie Strings noch nicht.
+Dialoge, Menüs, Alerts, Strings und Bilder lassen sich anlegen, duplizieren und löschen, ebenso die Objekte in
+Dialogen und Menüs. Auch ganz neue Dateien sind möglich. Namen für neue Elemente und Header-Dateien kann der Editor
+noch nicht erzeugen.
 
 Unterstützt werden das Atari-Format (Big-Endian), PC-GEM (Little-Endian), das große Format mit 32-Bit-Offsets und
 die Farb-Icon-Erweiterung. Namensdateien (`.HRD`, `.DEF`, `.RSD`, `.DFN`, `.RSO`, `.RSM`) neben der RSC werden gelesen.
@@ -58,6 +59,16 @@ zunächst vorläufig, der nächste Klick ersetzt ihn; Doppelklick oder eine Änd
 **Änderungen liegen im Knoten, nicht im Editor.** Ein Reiter lässt sich jederzeit schließen, ohne dass etwas
 verloren geht, auch der Rückgängig-Verlauf bleibt. Geänderte Knoten tragen den Punkt ●. In die Datei kommen die
 Änderungen mit „Speichern“.
+
+### Neue Dateien und Elemente
+
+„Datei → Neu …“ beginnt eine leere Resource. Neue Elemente entstehen über „Bearbeiten → Neues Element“, den Knopf in der
+Übersicht einer Kategorie oder das Kontextmenü im Baum; dort lässt sich auch duplizieren und löschen (Entf).
+
+Löschen merkt den Knoten nur vor: Er ist durchgestrichen und lässt sich bis zum Speichern wiederherstellen. Bilder, die
+noch ein Objekt zeigt, lassen sich nicht löschen. TEDINFOs kommen und gehen mit ihren Objekten. Was auf einen gelöschten
+Baum, String oder ein gelöschtes Bild folgt, rückt eine Nummer auf; Namen in Namensdateien wandern mit, wie unter
+„Dialoge und Menüs“ beschrieben.
 
 ### Bilder
 
@@ -131,6 +142,7 @@ Qt läuft ohne Fenster, und die Einstellungen des Editors bleiben unberührt.
 | `src/writer.py` | Änderungen in die RSC-Datei schreiben |
 | `src/imageeditor.py`, `src/canvas.py`, `src/pixels.py` | Pixeleditor, Zeichenfläche, Rechenschritte |
 | `src/objecteditor.py` | Editor für Dialoge und Menüs |
+| `src/create.py` | leere Dateien, neue und kopierte Elemente |
 | `src/objtree.py` | Aufbau der Objektbäume: Anlegen, Löschen, Umordnen, Menüs |
 | `src/namefiles.py` | führt Objektnummern in Namensdateien nach |
 | `src/texteditors.py` | Editoren für Strings, Alerts und TEDINFOs |

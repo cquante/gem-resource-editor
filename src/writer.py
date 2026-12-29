@@ -37,6 +37,7 @@ class Patcher:
     def __init__(self, data: bytes):
         self.data = bytearray(data)
         self.where: dict[object, int] = {}                    # positions carried along by splice()
+        self.numbers: dict[int, int] = {}                     # id of a color icon or tree -> its number
         self.parse()
 
     def parse(self) -> None:
@@ -233,20 +234,29 @@ class Patcher:
         return [m]
 
     def write_cicon(self, index: int, state):
-        it = next(i for g in self.res.groups for i in g.items if i.cicon_index == index)
+        it = self.cicon(index)
         r, start = self.r, it.offset
+        old_pb = stride_of(it.w) * it.h
+        at = start + SIZEOF_ICONBLK + 4 + 2 * old_pb
+        text12 = r.data[at:at + TEXT_SIZE] if state.props['text'] == it.text_raw else None
+        return [self.splice(start, it.end - start, self.cicon_bytes(state, r.data[start:start + 12], text12))]
+
+    def cicon(self, index: int) -> rsc.Item:
+        return next(i for g in self.res.groups for i in g.items if i.cicon_index == index)
+
+    def cicon_bytes(self, state, pointers: bytes = bytes(12), text12: bytes | None = None) -> bytes:
+        """text12: the text field as stored, None: derive it from the state."""
         stride = stride_of(state.w)
         pb = stride * state.h
-        old_pb = stride_of(it.w) * it.h
         text = state.props['text']
-        if len(text) >= TEXT_SIZE and text != it.text_raw:
-            raise WriteError(tr('Der Text eines Farb-Icons darf höchstens {n} Zeichen lang sein', n=TEXT_SIZE - 1))
-        at = start + SIZEOF_ICONBLK + 4 + 2 * old_pb
-        text12 = r.data[at:at + TEXT_SIZE] if text == it.text_raw else text.ljust(TEXT_SIZE, b'\0')
+        if text12 is None:
+            if len(text) >= TEXT_SIZE:
+                raise WriteError(tr('Der Text eines Farb-Icons darf höchstens {n} Zeichen lang sein', n=TEXT_SIZE - 1))
+            text12 = text.ljust(TEXT_SIZE, b'\0')
 
         bits = lambda v, planes: self.swap(pack(v, state.w, state.h, planes, stride), stride)
         mono, colour = state.levels[0], state.levels[1:]
-        out = bytearray(r.data[start:start + 12] + self.icon_words(state) + self.pack('I', len(colour)))
+        out = bytearray(pointers + self.icon_words(state) + self.pack('I', len(colour)))
         out += bits(mono.data, 1) + bits(mono.mask, 1) + text12
         for i, lv in enumerate(colour):
             head = bytearray(lv.head)
@@ -265,7 +275,7 @@ class Patcher:
             if lv.sel_data is not None:
                 out += bits(lv.sel_data, lv.planes) + bits(lv.sel_mask, 1)
         assert pb * 2 + SIZEOF_ICONBLK + 4 + TEXT_SIZE + SIZEOF_CICON * len(colour) <= len(out)
-        return [self.splice(start, it.end - start, bytes(out))]
+        return bytes(out)
 
     # ------------------------------------------------------------------ Texts
 
@@ -333,6 +343,24 @@ class Patcher:
         self.splice(at, 0, bytes(pad) + raw)
         return at + pad
 
+    def grow(self, table: str, count: str, raw: bytes) -> int:
+        """Append an entry to a table. Returns its position."""
+        n = self.h[count]
+        if n:
+            at = self.h[table] + n * len(raw)
+            self.splice(at, 0, raw, (count, n + 1))
+            return at
+        at = self.add_data(raw)
+        self.set_header(table, at)
+        self.set_header(count, 1)
+        return at
+
+    def point(self, key, field: int, raw: bytes) -> None:
+        """Store new data and let the longword `field` bytes behind the position `key` refer to it."""
+        pos = self.add_data(raw)
+        self.poke(self.where[key] + field, self.pack('I', pos))
+        self.parse()
+
     def drop_text(self, start: int, room: int = 0) -> None:
         """Remove a string nothing refers to any more; room: length of its buffer."""
         if not 0 < start < self.h['rssize']:
@@ -345,19 +373,11 @@ class Patcher:
             self.splice(start, end - start, b'')
 
     def add_ted(self, el) -> None:
-        if self.h['nted']:
-            at = self.h['tedinfo'] + self.h['nted'] * SIZEOF_TEDINFO
-            self.splice(at, 0, bytes(SIZEOF_TEDINFO), ('nted', self.h['nted'] + 1))
-        else:
-            at = self.add_data(bytes(SIZEOF_TEDINFO))
-            self.set_header('tedinfo', at)
-            self.set_header('nted', 1)
+        at = self.grow('tedinfo', 'nted', bytes(SIZEOF_TEDINFO))
         s = el.state
         self.where[id(el)] = at
         for field, text, size in ((0, s.text, s.txtlen), (4, s.template, s.tmplen), (8, s.valid, 0)):
-            pos = self.add_data(text.ljust(max(len(text) + 1, size), b'\0'))
-            self.poke(self.where[id(el)] + field, self.pack('I', pos))
-            self.parse()
+            self.point(id(el), field, text.ljust(max(len(text) + 1, size), b'\0'))
         self.write_ted(self.where[id(el)], s)
 
     def drop_ted(self, el) -> None:
@@ -399,6 +419,14 @@ class Patcher:
             self.data[o.offset + 16:o.offset + 24] = self.pack('4H', s.x, s.y, s.w, s.h)
         self.parse()
 
+    def blank_object(self) -> bytes:
+        return self.pack('6H', 0xFFFF, 0xFFFF, 0xFFFF, 20, 0, 0) + bytes(SIZEOF_OBJECT - 12)
+
+    def cut_objects(self, at: int, n: int) -> None:
+        self.data[at:at + n * SIZEOF_OBJECT] = self.blank_object() * n       # so that they refer to nothing
+        self.parse()
+        self.splice(at, n * SIZEOF_OBJECT, b'', ('nobs', self.h['nobs'] - n))
+
     def restructure(self, index: int, state, own: dict[int, rsc.Object]) -> None:
         """Bring the objects of a tree into new order and number, with new and without deleted ones."""
         root = lambda: self.r.l(self.h['trindex'] + 4 * index)
@@ -423,46 +451,191 @@ class Patcher:
             rec = bytearray(self.data[at:at + SIZEOF_OBJECT]) if s.src.obj is not None else bytearray(SIZEOF_OBJECT)
             ends = (s.children[0], s.children[-1]) if s.children else (0xFFFF, 0xFFFF)
             rec[2:6] = self.pack('2H', *ends)
-            if s.obj:
-                rec[0:2] = self.pack('H', after[s.obj])
+            if s.obj or s.src.obj is None:
+                rec[0:2] = self.pack('H', after.get(s.obj, 0xFFFF))
             rec[6:12] = self.pack('3H', s.ext_type << 8 | s.type, s.flags, s.state)
             if s.src.obj is None:
                 spec = (s.spec if s.spec is not None else self.where['new', s.obj] if s.text is not None
-                        else s.raw if s.ref is None else s.ref.cicon_index if s.type == rsc.G_CICON else self.where[id(s.ref)])
+                        else s.raw if s.ref is None else self.numbers[id(s.ref)] if s.type == rsc.G_CICON else self.where[id(s.ref)])
                 rec[12:16] = self.pack('I', spec)
             records.append(bytes(rec))
         self.data[base:base + new * SIZEOF_OBJECT] = b''.join(records)
         self.parse()
         if new < old:
-            blank = self.pack('3H', 0xFFFF, 0xFFFF, 0xFFFF) + bytes(SIZEOF_OBJECT - 6)
-            at = base + new * SIZEOF_OBJECT
-            self.data[at:at + (old - new) * SIZEOF_OBJECT] = blank * (old - new)
-            self.parse()
-            self.splice(at, (old - new) * SIZEOF_OBJECT, b'', ('nobs', self.h['nobs'] - (old - new)))
+            self.cut_objects(base + new * SIZEOF_OBJECT, old - new)
         for n in gone:
             self.drop_text(self.where.pop(('gone', n)))
         self.where = {k: v for k, v in self.where.items() if not (isinstance(k, tuple) and k[0] == 'new')}
+
+    # ------------------------------------------------------------------ Whole elements
+
+    def add_string(self, state) -> None:
+        self.where['entry'] = self.grow('frstr', 'nstring', bytes(4))
+        self.point('entry', 0, state.text + b'\0')
+        del self.where['entry']
+
+    def add_tree(self, el) -> None:
+        """A tree of one empty object; write_tree() does the rest."""
+        self.where['root'] = self.grow('object', 'nobs', self.blank_object())
+        entry = self.grow('trindex', 'ntree', bytes(4))
+        self.poke(entry, self.pack('I', self.where.pop('root')))
+        self.parse()
+        self.numbers[id(el)] = self.h['ntree'] - 1
+
+    def add_image(self, el) -> None:
+        """An ICONBLK, or a BITBLK that is also entered as a free image."""
+        s, key = el.state, id(el)
+        if s.kind == 'icon':
+            stride = stride_of(s.w)
+            self.where[key] = self.grow('iconblk', 'nib', bytes(SIZEOF_ICONBLK))
+            for field, values in ((4, s.levels[0].data), (0, s.levels[0].mask)):
+                self.point(key, field, self.swap(pack(values, s.w, s.h, 1, stride), stride))
+            self.point(key, 8, s.props['text'] + b'\0')
+            self.poke(self.where[key] + 12, self.icon_words(s))
+        else:
+            self.where[key] = self.grow('bitblk', 'nbb', bytes(SIZEOF_BITBLK))
+            entry = self.grow('frimg', 'nimages', bytes(4))
+            self.poke(entry, self.pack('I', self.where[key]))
+            self.parse()
+            wb = 2 if s.kind == 'cursor' else s.w // 8
+            self.point(key, 0, self.swap(s.cursor_bits() if s.kind == 'cursor' else pack(s.levels[0].data, s.w, s.h, 1, wb), wb))
+            self.poke(self.where[key] + 4, self.pack('5H', wb, 37 if s.kind == 'cursor' else s.h, 0, 0, s.props.get('color', 1)))
+        self.parse()
+
+    def cicon_table(self) -> tuple[int, int]:
+        """Position and length of the CICONBLK table; the extension is created if there is none."""
+        if not self.res.extended:
+            at = self.h['rssize']
+            pad = at % 2
+            ext = at + pad
+            self.data[at:at] = bytes(pad) + self.pack('4I', len(self.data) + pad + 16, ext + 12, 0, NIL)
+            self.data[0:2] = self.pack('H', self.h['vrsn'] | 4)
+            self.r = Reader(bytes(self.data), self.little)
+            self.poke_header('rssize', ext)
+            self.parse()
+        ext = self.h['rssize']
+        table = self.r.l(ext + 4)
+        if table in (0, NIL):
+            self.data += bytes(len(self.data) % 2)
+            table = len(self.data)
+            self.data += self.pack('I', NIL)
+            self.r = Reader(bytes(self.data), self.little)
+            self.poke(ext, self.pack('2I', len(self.data), table))
+            self.parse()
+        n = 0
+        while self.r.l(table + 4 * n) != NIL:
+            n += 1
+        if n != self.res.cicon_count:
+            raise WriteError(tr('Die Farb-Icons dieser Datei sind beschädigt; es lassen sich keine hinzufügen oder löschen.'))
+        return table, n
+
+    def add_cicon(self, el) -> None:
+        table, n = self.cicon_table()
+        end = self.cicon(n - 1).end if n else table + 4
+        self.splice(end, 0, self.cicon_bytes(el.state))
+        self.splice(table + 4 * n + 4, 0, self.pack('I', NIL))               # behind the old end, so the table stays put
+        self.poke(table + 4 * n, bytes(4))
+        self.parse()
+        self.numbers[id(el)] = n
+
+    def drop_cicon(self, index: int) -> None:
+        """The numbers behind it move up, also in the objects."""
+        table, _ = self.cicon_table()
+        it = self.cicon(index)
+        self.splice(table + 4 * index, 4, b'')
+        self.splice(it.offset - 4, it.end - it.offset, b'')
+        for o in self.res.objects:
+            if o.type == rsc.G_CICON and o.spec > index:
+                self.poke(self.spec_at(o), self.pack('I', o.spec - 1))
+        self.parse()
+
+    def drop_image(self, el) -> None:
+        key, icon = id(el), el.kind == 'icon'
+        o, r = self.where[key], self.r
+        if icon:
+            n = stride_of(r.w(o + 22)) * r.w(o + 24)
+            parts = [(r.l(o), n), (r.l(o + 4), n)]
+            if r.l(o + 8):
+                parts.append((r.l(o + 8), len(r.cstr(r.l(o + 8))) + 1))
+        else:
+            parts = [(r.l(o), r.w(o + 4) * r.w(o + 6))]
+        parts = sorted({p for p in parts if p[0] and p[1]})
+        if any(a + n > b for (a, n), (b, _) in zip(parts, parts[1:])):
+            parts = []                                         # overlapping: leave the bytes alone
+        for i, (start, _) in enumerate(parts):
+            self.where['part', i] = start
+        for i in reversed(range(self.h['nimages'])):
+            at = self.h['frimg'] + 4 * i
+            if self.r.l(at) == self.where[key]:
+                self.splice(at, 4, b'', ('nimages', self.h['nimages'] - 1))
+        table, count, size = ('iconblk', 'nib', SIZEOF_ICONBLK) if icon else ('bitblk', 'nbb', SIZEOF_BITBLK)
+        n, rest = divmod(self.where[key] - self.h[table], size)
+        listed = not rest and 0 <= n < self.h[count]           # outside the table nobody will find it any more
+        if listed:
+            self.splice(self.where[key], size, b'', (count, self.h[count] - 1))
+        del self.where[key]
+        for i, (_, n) in enumerate(parts):
+            start = self.where.pop(('part', i))
+            if listed and start + n <= self.h['rssize'] and not self.shared(-1, start, start + n):
+                self.splice(start, n, b'')
+
+    def drop_string(self, index: int) -> None:
+        at = self.h['frstr'] + 4 * index
+        self.where['text'] = self.r.l(at)
+        self.splice(at, 4, b'', ('nstring', self.h['nstring'] - 1))
+        self.drop_text(self.where.pop('text'))
+
+    def drop_tree(self, index: int) -> None:
+        tree = self.res.trees[index]
+        texts = [o.spec for o in tree.objects if o.text is not None and not o.flags & INDIRECT]
+        self.where['root'] = tree.root.offset
+        for i, start in enumerate(texts):
+            self.where['text', i] = start
+        self.splice(self.h['trindex'] + 4 * index, 4, b'', ('ntree', self.h['ntree'] - 1))
+        self.cut_objects(self.where.pop('root'), len(tree.objects))
+        for i, start in enumerate(texts):
+            now = self.where.pop(('text', i))
+            if start not in texts[:i]:
+                self.drop_text(now)
 
     def finish(self) -> bytes:
         return bytes(self.data)
 
 
-def apply(data: bytes, changed, dropped=(), elements=()) -> bytes:
+def apply(data: bytes, elements, dropped=()) -> tuple[bytes, dict[int, int]]:
     """
-    Work in all changed elements. dropped: TEDINFOs without users; elements: everything objects
-    may refer to.
+    Work in all changes. elements: everything in the file or to be added; dropped: TEDINFOs without
+    users. New elements go to the end of their tables, deletions come last, so numbers stay valid
+    in between. Returns the contents and where the elements are now: id -> position, for color
+    icons the number.
     """
     p = Patcher(data)
-    p.where = {id(e): e.offset for e in elements if e.kind in ('ted', 'icon', 'image', 'cursor') and e.offset >= 0}
-    trees = [e for e in changed if e.kind in ('menu', 'dialog')]
-    rest = [e for e in changed if e.kind not in ('menu', 'dialog')]
+    trees = [e for e in elements if e.kind in ('menu', 'dialog')]
+    blocks = [e for e in elements if e.kind in ('ted', 'icon', 'image', 'cursor')]
+    cicons = [e for e in elements if e.kind == 'cicon']
+    strings = [e for e in elements if e.kind in ('string', 'alert')]
+    p.where = {id(e): e.offset for e in blocks if e.offset >= 0}
+    p.numbers = {id(e): e.index for e in trees} | {id(e): e.cicon_index for e in cicons if e.cicon_index is not None}
+    old = lambda els: [e for e in els if not e.new]
     try:
-        for e in rest:
-            if e.kind == 'ted' and e.saved is None:
-                p.add_ted(e)
+        for e in blocks:
+            if e.new and not e.gone:
+                p.add_ted(e) if e.kind == 'ted' else p.add_image(e)
+        for e in cicons:
+            if e.new and not e.gone:
+                p.add_cicon(e)
+        for e in strings:
+            if e.new and not e.gone:
+                p.add_string(e.state)
         for e in trees:
-            p.write_tree(e.index, e.state)
-        for e in rest:
+            if e.new and not e.gone:
+                p.add_tree(e)
+        for e in trees:
+            if e.modified and not e.gone:
+                p.write_tree(p.numbers[id(e)], e.state)
+        for e in old(cicons + strings + blocks):
+            if not e.modified or e.gone:
+                continue
             if e.kind == 'cicon':
                 p.write_cicon(e.cicon_index, e.state)
             elif e.kind in ('string', 'alert'):
@@ -474,8 +647,20 @@ def apply(data: bytes, changed, dropped=(), elements=()) -> bytes:
             else:
                 p.write_image(p.where[id(e)], e.state)
             p.parse()
+        gone = lambda els, key: sorted((e for e in old(els) if e.gone), key=key, reverse=True)
+        for e in gone(trees, lambda e: e.index):
+            p.drop_tree(e.index)
         for e in dropped:
             p.drop_ted(e)
+        for e in gone(blocks, lambda e: e.offset):
+            p.drop_image(e)
+        for e in gone(cicons, lambda e: e.cicon_index):
+            p.drop_cicon(e.cicon_index)
+            for k, n in p.numbers.items():
+                if k in {id(c) for c in cicons} and n > e.cicon_index:
+                    p.numbers[k] = n - 1
+        for e in gone(strings, lambda e: e.index):
+            p.drop_string(e.index)
     except (RscError, struct.error) as err:
         raise WriteError(str(err)) from err
-    return p.finish()
+    return p.finish(), p.where | {id(e): p.numbers[id(e)] for e in cicons if id(e) in p.numbers}

@@ -576,7 +576,7 @@ class ObjectEditor(QWidget):
         self.draw()
         self._show_object()
         notes = [tr('Fehler: {text}', text=self.element.error)] if self.element.error else []
-        changed = sum(tree == self.element.index for tree, _ in self.doc.moves())
+        changed = sum(tree == self.element.index for tree, _ in self.doc.moves().objects)
         if changed:
             notes.append(tr('{n} Objekte bekommen beim Speichern eine andere Nummer oder entfallen. Programme sprechen '
                             'Objekte über die Nummer an: Header-Datei neu erzeugen und Programm neu übersetzen.', n=changed))
@@ -827,7 +827,7 @@ class ObjectEditor(QWidget):
                 m.addAction(tr(entry[1]), lambda t=entry[0]: self.add(new_object(t, self.doc)))
         m.addSeparator()
         for kind, typ, text in IMAGE_OBJECTS:
-            images = [e for e in self.doc.of_kind(kind) if e.state is not None]
+            images = [e for e in self.doc.of_kind(kind) if e.state is not None and not e.gone]
             sub = m.addMenu(tr(text))
             sub.setEnabled(bool(images))
             for e in images:
@@ -870,7 +870,9 @@ class ObjectEditor(QWidget):
 
     def add_image(self, typ: int, el):
         font = self.screen()[0].font
-        w, h = el.state.w, el.state.h + (0 if typ == 23 else 8)                # icons have a line of text below
+        w, h, p = el.state.w, el.state.h, el.state.props
+        if typ != 23:                                          # image and text of an icon have their own places
+            w, h = max(p['xicon'] + w, p['xtext'] + p['wtext']), max(p['yicon'] + h, p['ytext'] + p['htext'])
         self.add(ObjState(0, typ, 0, 0, 0, 0, 0, encode(w, font.width), encode(h, font.height), ref=el))
 
     def add_entry(self, text: bytes | None):

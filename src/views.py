@@ -6,8 +6,8 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QRect, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QPainter
-from PyQt6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QLabel, QListView, QListWidget, QListWidgetItem,
-                             QPushButton, QSizePolicy, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem,
+from PyQt6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QLabel, QListView, QListWidget,
+                             QListWidgetItem, QPushButton, QSizePolicy, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem,
                              QToolTip, QVBoxLayout, QWidget)
 
 import filemap
@@ -242,20 +242,26 @@ class CategoryView(QWidget):
     """Joint view of a category; a double click opens the element."""
 
     opened = pyqtSignal(object)
+    wanted = pyqtSignal()                            # a new element
 
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 16, 20, 12)
         self.title = title_label('')
+        self.new_button = QPushButton()
+        self.new_button.clicked.connect(self.wanted)
         self.hint = QLabel(tr('Doppelklick öffnet ein Element.'))
         self.tiles = TileView()
         self.table = make_table(['', '', ''])
         self.stack = QStackedWidget()
         self.stack.addWidget(self.tiles)
         self.stack.addWidget(self.table)
-        for w in (self.title, self.hint):
-            lay.addWidget(w)
+        row = QHBoxLayout()
+        row.addWidget(self.title, 1)
+        row.addWidget(self.new_button)
+        lay.addLayout(row)
+        lay.addWidget(self.hint)
         lay.addWidget(self.stack, 1)
         self.tiles.itemActivated.connect(lambda it: self.opened.emit(it.data(KEY)))
         self.table.cellActivated.connect(lambda r, c: self.opened.emit(self.table.item(r, 0).data(KEY)))
@@ -325,6 +331,30 @@ class RenderedView(QWidget):
         at = self._at(event)
         if at and self.r.hit is not None and self.r.hit(*at) is not None:
             self.clicked.emit(self.r.hit(*at))
+
+
+class GoneView(QWidget):
+    """Shown instead of the editor for an element that is to be deleted."""
+
+    restore = pyqtSignal()
+
+    def __init__(self, element):
+        super().__init__()
+        self.element = element
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 16, 20, 12)
+        lay.addWidget(title_label(element.title))
+        text = tr('Wird beim Speichern gelöscht. Bis dahin lässt es sich wiederherstellen.')
+        if not element.new and element.kind != 'icon':
+            text += '\n\n' + tr('Was danach kommt, bekommt eine kleinere Nummer. Programme sprechen Elemente über die '
+                               'Nummer an: Header-Datei neu erzeugen und Programm neu übersetzen.')
+        label = QLabel(text)
+        label.setWordWrap(True)
+        lay.addWidget(label)
+        button = QPushButton(tr('Wiederherstellen'))
+        button.clicked.connect(self.restore)
+        lay.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
+        lay.addStretch(1)
 
 
 class ErrorView(QWidget):

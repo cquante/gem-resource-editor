@@ -401,6 +401,59 @@ class Gui(unittest.TestCase):
         self.assertTrue(self.w.save())
         self.assertEqual(len(Document(doc.path).of_kind('ted')), teds)
 
+    def test_whole_elements(self):
+        w = self.w
+        for kind, _ in editor.create.KINDS:
+            w.open_key(('category', kind))
+            w.category_view.new_button.click()
+            app.processEvents()
+            self.assertEqual(w.current_element().kind, kind)
+        self.assertEqual(w.tabs.count(), 1 + len(editor.create.KINDS))
+        w.open_key(('dialog', 0), keep=True)
+        w.copy_element()
+        copy = w.current_element()
+        self.assertEqual(copy.index, 4)
+        w.open_key(('icon', 0))                                          # still in use
+        w.delete_element()
+        self.assertFalse(w.current_element().gone)
+        w.open_key(('dialog', 0))
+        w.delete_element()
+        app.processEvents()
+        self.assertIsInstance(w.tabs.currentWidget(), editor.GoneView)
+        self.assertTrue(w.nodes['dialog', 0].font(0).strikeOut())
+        w.undo()
+        app.processEvents()
+        self.assertIsInstance(w.tabs.currentWidget(), editor.ObjectEditor)
+        w.tree.setFocus()
+        QTest.keyClick(w.tree, Qt.Key.Key_Delete)
+        self.assertTrue(w.element(('dialog', 0)).gone)
+        w.open_key(('dialog', 4), keep=True)
+        self.assertTrue(w.save())
+        app.processEvents()
+        self.assertEqual((w.current_element(), copy.index), (copy, 3))    # the tab follows its element
+        self.assertIs(w.tabs_by_key['dialog', 3], w.tabs.currentWidget())
+        self.assertEqual({k for k in w.tabs_by_key if k not in w.nodes}, set())
+        w.tabs.currentWidget().select(1)
+        w.tabs.currentWidget().delete()
+        self.assertIn('●', w.nodes['dialog', 3].text(0))
+        for kind, _ in editor.create.KINDS:
+            w.open_key(('category', kind))
+
+    def test_new_file(self):
+        w = self.w
+        w.new_file()
+        self.assertTrue(w.doc.untitled and w.a_save.isEnabled())
+        w.create('dialog')
+        target = common.write(b'').with_name('fertig.rsc')
+        ask = editor.QFileDialog.getSaveFileName
+        editor.QFileDialog.getSaveFileName = lambda *a: (str(target), '')
+        try:
+            self.assertTrue(w.save())
+        finally:
+            editor.QFileDialog.getSaveFileName = ask
+        self.assertFalse(w.doc.untitled or w.doc.modified)
+        self.assertEqual(len(Document(target).trees), 1)
+
     def test_menu_structure(self):
         self.w.open_key(('menu', 1))
         app.processEvents()

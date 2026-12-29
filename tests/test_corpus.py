@@ -3,11 +3,13 @@
 import hashlib
 import os
 import random
+import traceback
 import unittest
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import common
+import create
 import namefiles
 import objtree
 import rsc
@@ -127,6 +129,44 @@ def check_structure(path: str) -> str:
                 except rsc.RscError:
                     continue
                 return f'Struktur, {what}: {p.name} nicht angepasst'
+    return check_elements(path)
+
+
+def check_elements(path: str) -> str:
+    """Copy elements, create new ones and delete some; compare after each saving."""
+    rnd, doc = random.Random(5), Document(path)
+    try:
+        for what in ('neu', 'löschen'):
+            els = [e for e in doc.elements if e.kind != 'ted' and e.state is not None]
+            if what == 'neu':
+                for e in rnd.sample(els, min(6, len(els))):
+                    create.copy(doc, e)
+                for kind, _ in create.KINDS:
+                    create.create(doc, kind)
+            else:
+                for e in rnd.sample(els, min(12, len(els) // 2)):
+                    doc.delete(e)
+            moves = doc.moves()
+            data = doc.build()
+            doc._settle(doc.verify(data), data, moves)
+            again = Document(path, data)
+            if [(e.kind, e.index) for e in again.images + again.trees] != [(e.kind, e.index) for e in doc.images + doc.trees]:
+                if not any(e.kind == 'cursor' for e in again.images + doc.images):
+                    return f'Elemente, {what}: Nummern stimmen nicht'
+            if [e.state for e in again.texts if e.kind != 'ted'] != [e.state for e in doc.texts if e.kind != 'ted']:
+                return f'Elemente, {what}: Texte stimmen nicht'
+            for p in namefiles.siblings(Path(path)):
+                if p.suffix.lower() != '.rsm' and namefiles.patch(p, moves) is None and what == 'löschen':
+                    try:
+                        rsc.parse_names(p)
+                    except rsc.RscError:
+                        continue
+                    return f'Elemente, {what}: {p.name} nicht angepasst'
+    except WriteError as e:
+        if '64 KB' not in str(e):
+            return f'Elemente: {e}'
+    except Exception as e:
+        return f'Elemente: {type(e).__name__} {e!r} {traceback.format_exc().splitlines()[-3:-1]}'
     return ''
 
 

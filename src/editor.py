@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import (QApplication, QDockWidget, QFileDialog, QLabel, QMa
                              QWidget)
 
 import alerts
+import create
 import dialogs
 import i18n
 import objdraw
@@ -36,10 +37,10 @@ from imageeditor import ImageEditor
 from objecteditor import ObjectEditor
 from palettes import PALETTES
 from texteditors import EDITORS, TextEditor
-from views import KEY, CategoryView, ErrorView, FileOverview
+from views import KEY, CategoryView, ErrorView, GoneView, FileOverview
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.4'
+VERSION = '0.5'
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
               ('cursor', N_('Mauszeiger')))
@@ -73,6 +74,11 @@ class MainWindow(QMainWindow):
         self.tree.itemActivated.connect(lambda it: self.open_key(it.data(0, KEY), keep=True))
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._tree_menu)
+        a = QAction(self.tree)
+        a.setShortcut(QKeySequence(QKeySequence.StandardKey.Delete))
+        a.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
+        a.triggered.connect(lambda: self._delete_node())
+        self.tree.addAction(a)
         self.tree_dock = QDockWidget(tr('Resource'))
         self.tree_dock.setObjectName('tree')
         self.tree_dock.setWidget(self.tree)
@@ -91,6 +97,7 @@ class MainWindow(QMainWindow):
         self.file_view = FileOverview()
         self.file_view.category.connect(lambda k: self.open_key(('category', k)))
         self.category_view = CategoryView()
+        self.category_view.wanted.connect(lambda: self.create(self.where[1]))
         self.category_view.opened.connect(lambda k: self.open_key(k, keep=True))
         for w in (self.welcome, self.file_view, self.category_view):
             self.overview.addWidget(w)
@@ -152,6 +159,7 @@ class MainWindow(QMainWindow):
         self.icon_actions: list[tuple[QAction, str]] = []
         SK = QKeySequence.StandardKey
         m = self.menuBar().addMenu(tr('&Datei'))
+        self.a_new = act(m, 'document-new', N_('Neu …|Datei'), self.new_file, SK.New)
         self.a_open = act(m, 'document-open', N_('Öffnen …'), self.open_dialog, SK.Open)
         self.recent_menu = m.addMenu(tr('Zuletzt geöffnet'))
         self.recent_menu.aboutToShow.connect(self._fill_recent)
@@ -165,6 +173,12 @@ class MainWindow(QMainWindow):
         self.a_redo = act(m, 'edit-redo', N_('Wiederholen'), self.redo, 'Ctrl+Shift+Z')
         m.addSeparator()
         self.a_revert = act(m, '', N_('Änderungen am Element verwerfen'), self.revert)
+        m.addSeparator()
+        self.new_menu = m.addMenu(tr('Neues Element'))
+        for kind, text in create.KINDS:
+            self.new_menu.addAction(tr(text), lambda k=kind: self.create(k))
+        self.a_copy = act(m, 'edit-copy', N_('Element duplizieren'), self.copy_element)
+        self.a_delete = act(m, 'edit-delete', N_('Element löschen'), self.delete_element)
         self.image_menu = self.menuBar().addMenu(tr('B&ild'))
         self.image_menu.aboutToShow.connect(self._fill_image_menu)
         self.image_menu.addAction(tr('(kein Bild geöffnet)')).setEnabled(False)
@@ -201,7 +215,7 @@ class MainWindow(QMainWindow):
         bar = QToolBar(tr('Datei'))
         bar.setObjectName('mainbar')
         bar.setIconSize(QSize(22, 22))
-        for a in (self.a_open, self.a_save, None, self.a_undo, self.a_redo):
+        for a in (self.a_new, self.a_open, self.a_save, None, self.a_undo, self.a_redo):
             bar.addAction(a) if a else bar.addSeparator()
         self.addToolBar(bar)
 
@@ -226,6 +240,11 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ File
 
+    def new_file(self):
+        folder = self.doc.path.parent if self.doc else Path(self.settings.value('folder', str(Path.home())))
+        if self.may_discard():
+            self._show(Document(folder / 'NEU.RSC', create.empty_file()))
+
     def open_dialog(self):
         start = str(self.doc.path.parent) if self.doc else self.settings.value('folder', str(Path.home()))
         name, _ = QFileDialog.getOpenFileName(self, tr('RSC-Datei öffnen'), start,
@@ -241,14 +260,17 @@ class MainWindow(QMainWindow):
         except (rsc.RscError, OSError) as e:
             QMessageBox.critical(self, tr(APP_NAME), tr('{name} lässt sich nicht öffnen:\n{e}', name=path, e=e))
             return
-        while self.tabs.count() > 1:
-            self._drop_tab(1)
-        self.doc = doc
-        doc.listeners.append(self._changed)
+        self._show(doc)
         full = str(Path(path).resolve())
         recent = [full] + [p for p in self.settings.value('recent', [], type=list) if p != full]
         self.settings.setValue('recent', recent[:10])
         self.settings.setValue('folder', str(Path(full).parent))
+
+    def _show(self, doc: Document):
+        while self.tabs.count() > 1:
+            self._drop_tab(1)
+        self.doc = doc
+        doc.listeners.append(self._changed)
         self._build_tree()
         self.open_key(('file',))
         self._update_actions()
@@ -262,7 +284,7 @@ class MainWindow(QMainWindow):
         return answer == B.Discard or (answer == B.Save and self.save())
 
     def save(self) -> bool:
-        return self.doc is not None and self._save(None)
+        return self.doc is not None and (self.save_as() if self.doc.untitled else self._save(None))
 
     def save_as(self) -> bool:
         if self.doc is None:
@@ -309,7 +331,8 @@ class MainWindow(QMainWindow):
         root = node(self.tree, ('file',), self.doc.path.name)
         for cat, title in CATEGORIES:
             keys = self.keys_of(cat)
-            it = node(root, ('category', cat), tr(title) + (f' ({len(keys)})' if keys else ''))
+            count = sum(not e.gone for e in self.doc.of_kind(cat))
+            it = node(root, ('category', cat), tr(title) + (f' ({count})' if keys else ''))
             if keys:
                 f = it.font(0)
                 f.setBold(True)
@@ -317,10 +340,16 @@ class MainWindow(QMainWindow):
             else:
                 it.setForeground(0, self.palette().brush(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text))
             for key, text in keys:
-                child = node(it, key, text)
+                child, el = node(it, key, text), self.element(key)
                 if cat in IMAGE_KINDS:
-                    self._node_icon(child, self.element(key))
+                    self._node_icon(child, el)
+                if el.gone:
+                    f = child.font(0)
+                    f.setStrikeOut(True)
+                    child.setFont(0, f)
+                    child.setForeground(0, self.palette().brush(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text))
         root.setExpanded(True)
+        self._signature = self._elements()
         self._mark()
 
     def _node_icon(self, it: QTreeWidgetItem, el: ImageElement):
@@ -361,13 +390,26 @@ class MainWindow(QMainWindow):
         m = QMenu(self)
         m.addAction(tr('Öffnen'), lambda: self.open_key(key, keep=True))
         if key == ('file',):
-            m.addAction(tr('Speichern'), self.save).setEnabled(self.doc.modified)
+            m.addAction(tr('Speichern'), self.save).setEnabled(self.doc.modified or self.doc.untitled)
+        kinds = dict(create.KINDS)
+        if key[0] == 'category' and key[1] in kinds:
+            m.addAction(self._new_text(key[1]), lambda: self.create(key[1]))
         if el is not None and el.state is not None:
             m.addSeparator()
-            m.addAction(tr('Rückgängig'), lambda: self.doc.undo(el)).setEnabled(bool(el.undo))
+            m.addAction(tr('Rückgängig'), lambda: self.doc.undo(el)).setEnabled(bool(el.undo or el.gone))
             m.addAction(tr('Wiederholen'), lambda: self.doc.redo(el)).setEnabled(bool(el.redo))
             m.addAction(tr('Änderungen verwerfen'), lambda: self.doc.revert(el)).setEnabled(
                 el.modified and el.saved is not None)
+            m.addSeparator()
+            m.addAction(tr('Duplizieren'), lambda: self.copy_element(el)).setEnabled(create.can_copy(el))
+            if el.gone:
+                m.addAction(tr('Wiederherstellen'), lambda: self.doc.restore(el))
+            else:
+                why = self.doc.why_kept(el)
+                a = m.addAction(tr('Löschen'), lambda: self.delete_element(el))
+                a.setEnabled(not why)
+                a.setToolTip(why or a.text())
+                m.setToolTipsVisible(True)
         m.exec(self.tree.viewport().mapToGlobal(pos))
 
     # ------------------------------------------------------------------ Tabs
@@ -421,11 +463,21 @@ class MainWindow(QMainWindow):
         text = el.title if el is not None else self.nodes[key].data(0, KEY + 1) if key in self.nodes else ''
         return text if len(text) <= 28 else text[:27] + '…'
 
+    def _keep_widget(self, w: QWidget):
+        """Numbers change when saving, therefore look up the key each time."""
+        key = next((k for k, v in self.tabs_by_key.items() if v is w), None)
+        if key is not None:
+            self.keep(key)
+
     def _make_tab(self, key: tuple) -> QWidget:
         el = self.element(key)
+        if el.gone:
+            view = GoneView(el)
+            view.restore.connect(lambda: self.doc.restore(el))
+            return view
         if isinstance(el, TextElement) and el.state is not None:
             ed = EDITORS[el.kind](self.doc, el, lambda: (self.screen_mode, self.pal, self.threed))
-            ed.pinned.connect(lambda: self.keep(key))
+            ed.pinned.connect(lambda: self._keep_widget(ed))
             ed.status.connect(self.statusBar().showMessage)
             return ed
         if el.state is not None:
@@ -434,7 +486,7 @@ class MainWindow(QMainWindow):
                 ed.opened.connect(self._open_item)
             else:
                 ed = ImageEditor(self.doc, el, self.pal, self.screen_mode.aspect)
-            ed.pinned.connect(lambda: self.keep(key))
+            ed.pinned.connect(lambda: self._keep_widget(ed))
             ed.status.connect(self.statusBar().showMessage)
             for name, panel in ed.panels.items():
                 area = QScrollArea()
@@ -444,18 +496,20 @@ class MainWindow(QMainWindow):
                 ed.panels[name] = area
                 self.docks[name].widget().addWidget(area)
             return ed
-        return ErrorView(self.tab_title(key), el.error or '')
+        view = ErrorView(self.tab_title(key), el.error or '')
+        view.element = el
+        return view
 
     def _open_item(self, el: ImageElement | TextElement):
         """Double click on an object of a dialog: edit its image or TEDINFO."""
         self.open_key((el.kind, el.index), keep=True)
 
-    def draw_tree(self, index: int):
-        lay = dialogs.layout(self.doc.res.trees[index], self.screen_mode, self.doc.names)
+    def draw_tree(self, el: TreeElement):
+        lay = dialogs.layout(el.tree, self.screen_mode, self.doc.names)
         return dialogs.draw(lay, self.screen_mode, self.threed).rendered(self.pal) if lay else None
 
-    def draw_alert(self, index: int):
-        raw = self.doc.res.strings[index].raw
+    def draw_alert(self, el: TextElement):
+        raw = el.state.text if el.state else b''
         return alerts.render(raw, self.screen_mode, self.pal, self.threed)[1] if alerts.is_alert(raw) else None
 
     def close_tab(self, i: int):
@@ -541,6 +595,9 @@ class MainWindow(QMainWindow):
         keys = self.keys_of(cat)
         title = f'{tr(dict(CATEGORIES)[cat])} ({len(keys)})'
         view = self.category_view
+        view.new_button.setVisible(cat in dict(create.KINDS))
+        if cat in dict(create.KINDS):
+            view.new_button.setText(self._new_text(cat))
         mark = lambda e: '● ' if e.modified else ''
         if cat in IMAGE_KINDS:
             tiles = []
@@ -554,10 +611,13 @@ class MainWindow(QMainWindow):
                 tiles.append((key, f'{text}{DOT if el.modified else ""}\n{info}', lambda e=el: self.draw_element(e)))
             view.show_tiles(title, tiles, QSize(128, 96))
         elif cat in ('menu', 'dialog', 'alert'):
-            def draw(n):
-                r = self.draw_alert(n) if cat == 'alert' else self.draw_tree(n)
+            def draw(key):
+                el = self.element(key)
+                if el is None:
+                    return None
+                r = self.draw_alert(el) if cat == 'alert' else self.draw_tree(el)
                 return theme.to_qimage(r) if r else None
-            view.show_tiles(title, [(k, text + (DOT if self.element(k).modified else ''), lambda n=k[1]: draw(n))
+            view.show_tiles(title, [(k, text + (DOT if self.element(k).modified else ''), lambda k=k: draw(k))
                                     for k, text in keys], QSize(300, 180))
         elif cat == 'string':
             view.show_table(title, [tr('Nr.'), tr('Name'), tr('Text')],
@@ -584,10 +644,11 @@ class MainWindow(QMainWindow):
                 if isinstance(el, ImageElement):
                     self._node_icon(it, el)
             w = self.tabs_by_key.get(key)
-            if isinstance(w, (ImageEditor, TextEditor, ObjectEditor)):
+            if w is not None and el.gone != isinstance(w, GoneView):
+                self._replace_tab(key)
+            elif isinstance(w, (ImageEditor, TextEditor, ObjectEditor)):
                 w.reload()
-            if isinstance(el, TreeElement):
-                self._follow_teds()
+            self._follow()
         else:
             self._after_save()
         self._stale = True
@@ -596,29 +657,86 @@ class MainWindow(QMainWindow):
         self._mark()
         self._update_actions()
 
-    def _follow_teds(self):
-        """TEDINFOs come and go with the objects showing them, and are named after them."""
-        teds = dict(self.keys_of('ted'))
-        if teds.keys() != {k for k in self.nodes if k[0] == 'ted'}:
-            for key in [k for k in self.tabs_by_key if k[0] == 'ted' and k not in teds]:
-                self._drop_tab(self.tabs.indexOf(self.tabs_by_key[key]))
-            self._after_save()
-        for key, title in teds.items():
+    def _elements(self) -> list[tuple]:
+        """What the tree is built from."""
+        return [(e.kind, e.index, id(e), e.gone) for e in self.doc.elements]
+
+    def _follow(self):
+        """Elements come and go; TEDINFOs do so with the objects showing them, and are named after them."""
+        if self._elements() != self._signature:
+            self._rebuild()
+        for key, title in self.keys_of('ted'):
             self.nodes[key].setData(0, KEY + 1, title)
 
-    def _after_save(self):
+    def _replace_tab(self, key: tuple):
+        """Editor against notice of deletion and vice versa."""
+        i, loose = self.tabs.indexOf(self.tabs_by_key[key]), self.loose == key
+        current = self.tabs.currentIndex() == i
+        self._drop_tab(i)
+        if current:
+            self._rebuild()
+            self.open_key(key, keep=not loose)
+
+    def _rebuild(self):
+        """Build the tree anew; the tabs follow their elements, whose numbers may have changed."""
+        there = {id(e) for e in self.doc.elements}
+        loose = self.tabs_by_key.get(self.loose)
+        for w in [w for w in self.tabs_by_key.values() if id(w.element) not in there]:
+            self._drop_tab(self.tabs.indexOf(w))
+        self.tabs_by_key = {(w.element.kind, w.element.index): w for w in self.tabs_by_key.values()}
+        self.loose = next((k for k, w in self.tabs_by_key.items() if w is loose), None)
         opened = [k for k, it in self.nodes.items() if it.isExpanded()]
+        current = self.where if self.tabs.currentIndex() == 0 else self._key_at(self.tabs.currentIndex())
         self._build_tree()
         for k in opened:
             if k in self.nodes:
                 self.nodes[k].setExpanded(True)
-        self._select_node(self.where if self.tabs.currentIndex() == 0 else self._key_at(self.tabs.currentIndex()))
+        self._select_node(current)
+
+    def _after_save(self):
+        self._rebuild()
+        for w in self.tabs_by_key.values():
+            if isinstance(w, ObjectEditor):
+                w.reload()                                     # the note about numbers is settled
+
+    # ------------------------------------------------------------------ Whole elements
+
+    def _new_text(self, kind: str) -> str:
+        return tr('Neu: {kind}', kind=tr(dict(create.KINDS)[kind]))
+
+    def create(self, kind: str):
+        if self.doc is not None:
+            el = create.create(self.doc, kind)
+            self.open_key((el.kind, el.index), keep=True)
+
+    def copy_element(self, el=None):
+        el = el or self.current_element()
+        if el is not None and create.can_copy(el):
+            new = create.copy(self.doc, el)
+            self.open_key((new.kind, new.index), keep=True)
+
+    def delete_element(self, el=None):
+        el = el or self.current_element()
+        if el is None or el.gone:
+            return
+        why = self.doc.why_kept(el)
+        if why:
+            self.statusBar().showMessage(tr('Löschen nicht möglich. {why}', why=why), 8000)
+        else:
+            self.doc.delete(el)
+
+    def _delete_node(self):
+        it = self.tree.currentItem()
+        self.delete_element(self.element(it.data(0, KEY)) if it is not None else None)
 
     def _update_actions(self):
         el = self.current_element()
-        self.a_save.setEnabled(self.doc is not None and self.doc.modified)
+        self.a_save.setEnabled(self.doc is not None and (self.doc.modified or self.doc.untitled))
+        self.new_menu.setEnabled(self.doc is not None)
+        self.a_copy.setEnabled(bool(el and create.can_copy(el)))
+        self.a_delete.setEnabled(bool(el and not el.gone))
         self.a_save_as.setEnabled(self.doc is not None)
-        self.a_undo.setEnabled(bool(el and el.undo))
+        self.a_undo.setEnabled(bool(el and (el.undo or el.gone)))
         self.a_redo.setEnabled(bool(el and el.redo))
         self.a_revert.setEnabled(bool(el and el.modified and el.saved is not None))
 

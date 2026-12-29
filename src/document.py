@@ -201,8 +201,25 @@ def read_state(it: Item, kind: str) -> ImageState:
     return ImageState(kind, it.w, it.h, levels, props)
 
 
+class Element:
+    """Common to all elements: one node of the tree."""
+    kind: str
+    state: object = None
+    saved: object = None
+    gone: bool = False                 # to be deleted when saving; can be restored until then
+
+    @property
+    def new(self) -> bool:
+        """Not in the file yet."""
+        return self.saved is None and self.state is not None
+
+    @property
+    def modified(self) -> bool:
+        return not self.new if self.gone else self.state != self.saved
+
+
 @dataclass(eq=False)
-class ImageElement:
+class ImageElement(Element):
     kind: str
     index: int                         # number within the category
     items: list[Item]                  # all references to the same block
@@ -216,10 +233,7 @@ class ImageElement:
     undo: list[ImageState] = field(default_factory=list)
     redo: list[ImageState] = field(default_factory=list)
     merge_key: object = None
-
-    @property
-    def modified(self) -> bool:
-        return self.state != self.saved
+    gone: bool = False
 
     @property
     def title(self) -> str:
@@ -236,7 +250,7 @@ class ImageElement:
             if it.tree is not None:
                 continue
             s = it.label
-            if s not in seen:
+            if s and s not in seen:
                 seen.append(s)
         return '; '.join(seen)
 
@@ -297,7 +311,7 @@ TED_FIELDS = tuple(TedState.__dataclass_fields__)
 
 
 @dataclass(eq=False)
-class TextElement:
+class TextElement(Element):
     """Free string ('string'), alert ('alert') or TEDINFO ('ted')."""
     kind: str
     index: int                         # number of the free string, or running number of the TEDINFO
@@ -314,10 +328,7 @@ class TextElement:
     undo: list = field(default_factory=list)
     redo: list = field(default_factory=list)
     merge_key: object = None
-
-    @property
-    def modified(self) -> bool:
-        return self.state != self.saved
+    gone: bool = False
 
     @property
     def title(self) -> str:
@@ -373,7 +384,7 @@ def is_regular(tree: rsc.Tree, res: rsc.Resource) -> bool:
 
 
 @dataclass(eq=False)
-class TreeElement:
+class TreeElement(Element):
     """Object tree: a menu ('menu') or a dialog ('dialog')."""
     kind: str
     index: int                         # tree number
@@ -386,11 +397,8 @@ class TreeElement:
     undo: list = field(default_factory=list)
     redo: list = field(default_factory=list)
     merge_key: object = None
+    gone: bool = False
     in_file: tuple[ObjState, ...] = ()  # the objects as last read or written
-
-    @property
-    def modified(self) -> bool:
-        return self.state != self.saved
 
     @property
     def title(self) -> str:
@@ -438,14 +446,17 @@ class Fresh:
 
 
 class Document:
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, data: bytes | None = None):
+        """data: contents of a new file that does not exist yet; `path` is only a suggestion then."""
         self.path = Path(path)
+        self.untitled = data is not None
         self.listeners: list[Callable[[ImageElement | None], None]] = []
-        data = self.path.read_bytes()
+        data = self.path.read_bytes() if data is None else data
         self.res = rsc.parse(data)
         self.data = data
         self.names: rsc.DefNames | None = None
-        self.names_path = rsc.find_names(self.path)
+        self.names_path = None if self.untitled else rsc.find_names(self.path)
+        self._where: dict[int, int] = {}             # see writer.apply()
         self.names_error = ''
         self.name_notes: list[str] = []              # problems with name files during the last save
         if self.names_path:
@@ -548,11 +559,13 @@ class Document:
         """Work out anew which objects use which TEDINFO and image, and what the objects are called."""
         users: dict[int, list[rsc.Object]] = {}
         for el in self.trees:
-            if el.state is None:
+            if el.state is None or el.gone:
                 continue
             for o, s in zip(own_objects(el.tree), el.state.objects):
                 if s.ref is not None:
                     users.setdefault(id(s.ref), []).append(o)
+                    if isinstance(s.ref, ImageElement) and s.ref not in self.images:       # back by undoing
+                        self._append(s.ref)
             if self.names is not None:
                 for key in [k for k in self.names.objects if k[0] == el.index]:
                     del self.names.objects[key]
@@ -565,12 +578,13 @@ class Document:
                     e.name = next((n for o in e.objects if (n := self.names.objects.get((o.tree, o.obj)))), '')
         for e in self.images:
             e.users = [(o.tree, o.obj) for o in users.get(id(e), [])]
+            if e.users:
+                e.gone = False                                 # an object shows it again
 
     def new_ted(self, state: TedState) -> TextElement:
         """A TEDINFO for a new object; it exists as soon as a tree refers to it."""
-        index = max((e.index for e in self.all_texts if e.kind == 'ted'), default=-1) + 1
-        el = TextElement('ted', index, -1, state=state, live=False)
-        self.all_texts.append(el)
+        el = TextElement('ted', -1, -1, state=state, live=False)
+        self._append(el)
         return el
 
     @property
@@ -624,7 +638,9 @@ class Document:
         self.notify(el)
 
     def undo(self, el: ImageElement) -> None:
-        if el.undo:
+        if el.gone:
+            self.restore(el)
+        elif el.undo:
             el.redo.append(el.state)
             el.merge_key = None
             self._set(el, el.undo.pop())
@@ -637,80 +653,144 @@ class Document:
 
     def revert(self, el: ImageElement) -> None:
         """Discard changes; can itself be undone."""
-        if el.saved is not None:                               # a new TEDINFO has nothing to go back to
+        if el.gone:
+            self.restore(el)
+        if el.saved is not None:                               # what is new has nothing to go back to
             self.edit(el, el.saved)
+
+    def _append(self, el: Element) -> None:
+        """Enter an element with the next free number."""
+        els = (self.images if isinstance(el, ImageElement) else self.trees if isinstance(el, TreeElement) else self.all_texts)
+        groups = {'alert': ('alert', 'string'), 'string': ('alert', 'string'), 'menu': ('menu', 'dialog'),
+                  'dialog': ('menu', 'dialog')}
+        el.index = max((e.index for e in els if e.kind in groups.get(el.kind, (el.kind,))), default=-1) + 1
+        els.append(el)
+
+    def add(self, kind: str, state) -> Element:
+        """A new element; it is appended to the file when saving."""
+        if isinstance(state, TreeState):
+            tree = rsc.Tree(-1)
+            el = TreeElement(kind, -1, tree, True, state=state)
+            self._append(el)
+            tree.index = el.index
+            tree.root = rsc.Object(0, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, tree=el.index, obj=0)
+            tree.objects = [tree.root]
+        elif isinstance(state, ImageState):
+            el = ImageElement(kind, -1, [state.item(0)], -1, state=state)
+            self._append(el)
+        else:
+            el = TextElement(kind, -1, -1, state=state)
+            self._append(el)
+        el.sync()
+        self.relink()
+        self.notify(el)
+        return el
+
+    def why_kept(self, el: Element) -> str:
+        """Why the element cannot be deleted; empty if it can."""
+        if el.state is None:
+            return tr('Das Element ist nicht lesbar.')
+        if el.kind == 'ted':
+            return tr('Eine TEDINFO verschwindet mit dem letzten Objekt, das sie benutzt.')
+        if isinstance(el, TreeElement) and not el.regular:
+            return tr('Die Objekte dieses Baums liegen nicht zusammenhängend in der Datei.')
+        if isinstance(el, ImageElement):
+            if el.users:
+                return tr('Wird noch benutzt: {list}', list=el.uses())
+            if any(o.item is it for o in self.res.orphans for it in el.items):
+                return tr('Ein Objekt außerhalb aller Bäume benutzt es.')
+        return ''
+
+    def delete(self, el: Element) -> None:
+        """Mark for deletion; the element stays in its place until the file is saved."""
+        if not el.gone and not self.why_kept(el):
+            el.gone = True
+            self.relink()
+            self.notify(el)
+
+    def restore(self, el: Element) -> None:
+        if el.gone:
+            el.gone = False
+            self.relink()
+            self.notify(el)
 
     # ------------------------------------------------------------------ Writing
 
     def build(self) -> bytes:
         """The file contents with all changes; without changes identical to the original byte for byte."""
-        changed = [e for e in self.elements if e.modified]
-        if not changed:
+        blocks = self.images + self.all_texts
+        if not self.modified:
+            self._where = {id(e): e.cicon_index if e.kind == 'cicon' else e.offset for e in blocks}
             return self.data
         dropped = [e for e in self.all_texts if e.saved is not None and not e.live]
-        return writer.apply(self.data, changed, dropped, self.images + self.all_texts)
+        live = [e for e in blocks if e.state is not None and (e not in self.all_texts or e.live or e in dropped)]
+        data, self._where = writer.apply(self.data, live + [e for e in self.trees if e.state is not None], dropped)
+        return data
 
     def verify(self, data: bytes) -> Fresh:
-        """Read the result again and compare it with the working state."""
+        """Read the result of build() again and compare it with the working state."""
         res = rsc.parse(data)
         images = self._collect(res)
         texts = self._collect_texts(res, data)
-        good = lambda els: [e for e in self._sorted(els) if e.state is not None]
-        pairs = [(a, b) for a, b in zip(good(self.images), good(images))]
-        ok = len(good(self.images)) == len(good(images)) and all(
-            a.state == b.state
-            or (a.kind != b.kind and a.items[0].variants[1].data.bits == b.items[0].variants[1].data.bits)
-            for a, b in pairs)
-        strings = lambda els: [e for e in els if e.kind != 'ted']
-        teds = lambda els: [e for e in els if e.kind == 'ted']
-        ok = ok and len(strings(texts)) == len(strings(self.texts)) and all(
-            a.state == b.state and a.index == b.index for a, b in zip(strings(self.texts), strings(texts)))
-        pairs += zip(strings(self.texts), strings(texts))
+        group = lambda e: 'ted' if e.kind == 'ted' else e.kind if e.kind in ('icon', 'cicon') else 'bitblk'
+        place = lambda e: (group(e), e.cicon_index if e.kind == 'cicon' else e.offset)
+        found = {place(e): e for e in images + [t for t in texts if t.kind == 'ted'] if e.state is not None}
+        blocks = [e for e in self.images + self.texts if e.state is not None and not e.gone and e.kind not in ('string', 'alert')]
+        now = {id(e): f for e in blocks if (f := found.get((group(e), self._where.get(id(e))))) is not None}
+        same = lambda a, b: a.state == b.state or (
+            {a.kind, b.kind} == {'image', 'cursor'}
+            and a.items[0].variants[1].data.bits == b.items[0].variants[1].data.bits)
+        ok = len(now) == len(blocks) == len(found) and all(same(e, now[id(e)]) for e in blocks)
 
-        # The TEDINFOs are matched by the objects showing them, the others by their order
-        now = {id(a): b for a, b in pairs}
-        states = self._tree_states(res, images, texts)
-        ok = ok and len(states) == len(self.trees)
-        for el, new in zip(self.trees, states):
+        strings = [e for e in self.texts if e.kind != 'ted' and not e.gone]
+        read = [e for e in texts if e.kind != 'ted']
+        ok = ok and len(strings) == len(read) and all(a.state == b.state for a, b in zip(strings, read))
+        now.update((id(a), b) for a, b in zip(strings, read))
+
+        states, trees = self._tree_states(res, images, texts), [e for e in self.trees if not e.gone]
+        ok = ok and len(states) == len(trees)
+        for el, new in zip(trees, states):
             if el.state is None or new is None or len(new.objects) != len(el.state.objects):
                 ok = ok and el.state is new
                 continue
             for a, b in zip(el.state.objects, new.objects):
-                if a.ref is not None and b.ref is not None and now.setdefault(id(a.ref), b.ref) is not b.ref:
-                    ok = False
-                ok = ok and (a.ref is None) == (b.ref is None) and replace(a, ref=None, name='') == replace(b, ref=None, name='')
-        taken = {id(e) for e in now.values()}
-        rest = [e for e in teds(self.texts) if id(e) not in now], [e for e in teds(texts) if id(e) not in taken]
-        ok = ok and len(rest[0]) == len(rest[1])
-        now.update((id(a), b) for a, b in zip(*rest))
-        ok = ok and all(id(e) in now and e.state == now[id(e)].state for e in teds(self.texts))
+                ok = ok and (b.ref is None if a.ref is None else now.get(id(a.ref)) is b.ref) and (
+                    replace(a, ref=None, name='') == replace(b, ref=None, name=''))
         if not ok:
             raise writer.WriteError(tr('Gegenprobe fehlgeschlagen: Die neu erzeugte Datei enthält nicht den '
                                        'Arbeitsstand. Es wurde nichts geschrieben.'))
         return Fresh(res, images, now)
 
-    @staticmethod
-    def _sorted(els: list[ImageElement]) -> list[ImageElement]:
-        """BITBLKs and mouse cursors together, so that switching between the two shifts nothing."""
-        group = {'icon': 0, 'cicon': 1, 'image': 2, 'cursor': 2}
-        return sorted(els, key=lambda e: (e.error is not None, group[e.kind],
-                                          e.cicon_index if e.cicon_index is not None else e.offset))
-
     def changed_on_disk(self) -> bool:
         """Has another program changed the file since it was opened or saved?"""
         try:
-            return self.path.read_bytes() != self.data
+            return not self.untitled and self.path.read_bytes() != self.data
         except FileNotFoundError:
             return False
 
     def moves(self) -> namefiles.Moves:
-        """Objects whose number differs from the one in the file."""
-        out: namefiles.Moves = {}
+        """Everything whose number differs from the one in the file."""
+        out = namefiles.Moves()
         for el in self.trees:
-            if el.state is not None:
+            if el.state is not None and not el.gone:
                 new = {o.src.obj: o.obj for o in el.state.objects}
-                out.update({(el.index, o.src.obj): new.get(o.src.obj) for o in el.in_file
-                            if new.get(o.src.obj) != o.src.obj})
+                out.objects.update({(el.index, o.src.obj): new.get(o.src.obj) for o in el.in_file
+                                    if new.get(o.src.obj) != o.src.obj})
+
+        def shifted(gone: list[tuple[int, bool]]) -> dict[int, int | None]:
+            before = 0
+            result: dict[int, int | None] = {}
+            for index, dropped in gone:
+                if dropped or before:
+                    result[index] = None if dropped else index - before
+                before += dropped
+            return result
+
+        out.trees = shifted([(e.index, e.gone) for e in self.trees if not e.new])
+        out.strings = shifted([(e.index, e.gone) for e in self.all_texts if e.kind in ('string', 'alert') and not e.new])
+        free = next((g.items for g in self.res.groups if g.kind == 'free'), [])
+        dropped = {id(it) for e in self.images if e.gone and not e.new for it in e.items}
+        out.images = shifted([(i, id(it) in dropped) for i, it in enumerate(free)])
         return out
 
     @staticmethod
@@ -742,12 +822,13 @@ class Document:
         return backup
 
     def save(self, path: str | Path | None = None) -> Path | None:
-        """Returns the backup copy created, or None. Name files are carried along if object numbers have changed."""
+        """Returns the backup copy created, or None. Name files are carried along if numbers have changed."""
         target = Path(path or self.path).resolve()
         data = self.build()
         fresh = self.verify(data)
         moves = self.moves()
-        names = [(p, namefiles.patch(p, moves)) for p in namefiles.siblings(self.path)] if moves else []
+        names = [(p, namefiles.patch(p, moves)) for p in namefiles.siblings(self.path)
+                 ] if moves and not self.untitled else []
         backup = self._write(target, data)
         self.name_notes = []
         for p, content in names:
@@ -759,24 +840,49 @@ class Document:
                     self._write(to, content)
             except OSError as e:
                 self.name_notes.append(f'{to.name}: {e}')
-        # the elements stay the same (open editors, undo history), only their positions are new
-        for old in self.images:
-            if old.state is not None:
-                new = fresh.now[id(old)]
-                old.items, old.offset, old.saved = new.items, new.offset, old.state
-                old.sync()
-        self.images = [e for e in self.images if e.state is not None] + [e for e in fresh.images if e.state is None]
-        for old in self.all_texts:
-            if not old.live:
-                old.saved, old.offset = None, -1
-            elif old.state is not None:
-                new = fresh.now[id(old)]
-                old.offset, old.source, old.others, old.saved = new.offset, new.source, new.others, old.state
-                old.loner = new.loner
-                if old.kind != 'ted':
-                    old.sync()
+        self._settle(fresh, data, moves)
+        self.path, self.untitled = Path(path or self.path), False
+        self.notify(None)
+        return backup
+
+    def _settle(self, fresh: Fresh, data: bytes, moves: namefiles.Moves) -> None:
+        """
+        After saving: the elements stay the same (open editors, undo history), only their positions
+        and numbers are new. What was deleted is dropped.
+        """
+        if self.names is not None:
+            self.names = moves.apply(self.names)
+        for e in self.images + self.all_texts:
+            if e.gone or not getattr(e, 'live', True):         # undoing in a tree may bring them back as new ones
+                e.saved, e.offset, e.gone = None, -1, False
+                if isinstance(e, ImageElement):
+                    e.cicon_index = None
+            elif e.state is not None:
+                new = fresh.now[id(e)]
+                e.offset, e.saved = new.offset, e.state
+                if isinstance(e, ImageElement):
+                    e.items, e.cicon_index = new.items, new.cicon_index
+                    e.sync()
+                elif e.kind == 'ted':
+                    e.others, e.loner = new.others, new.loner
+                else:
+                    e.index, e.source = new.index, new.source
+                    e.sync()
+        images = [e for e in self.images if e.state is not None and e.saved is not None]
+        images.sort(key=lambda e: ('image' if e.kind == 'cursor' else e.kind, e.offset))       # as in _collect()
+        self.images = images + [e for e in fresh.images if e.state is None]
+        strings = [e for e in self.all_texts if e.kind != 'ted' and (e.saved is not None or e.state is None)]
+        teds = sorted((e for e in self.all_texts if e.kind == 'ted'), key=lambda e: (not e.live, e.offset))
+        for i, e in enumerate(teds):
+            e.index = i
+        self.all_texts = strings + teds
+        count: Counter[str] = Counter()
+        for e in self.images:
+            e.index = count[e.kind]
+            count[e.kind] += 1
+        self.trees = [e for e in self.trees if not e.gone]
         for el, tree in zip(self.trees, fresh.res.trees):
-            el.tree, el.saved, el.regular = tree, el.state, is_regular(tree, fresh.res)
+            el.tree, el.index, el.saved, el.regular = tree, tree.index, el.state, is_regular(tree, fresh.res)
             if el.state is not None:
                 for src in [o.src for o in el.in_file]:        # undo may bring deleted objects back as new ones
                     src.obj = None
@@ -785,7 +891,4 @@ class Document:
                 el.in_file = el.state.objects
                 el.sync()
         self.data, self.res = data, fresh.res
-        self.path = Path(path or self.path)
         self.relink()
-        self.notify(None)
-        return backup

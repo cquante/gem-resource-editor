@@ -4,11 +4,12 @@ import struct
 import unittest
 
 import common
+import create
 import namefiles
 import objtree
 import rsc
 from common import FORMATS, document
-from document import Document
+from document import Document, TextState
 
 
 def name_files() -> dict[str, bytes]:
@@ -85,7 +86,7 @@ class Structure(unittest.TestCase):
                 self.assertEqual(p.with_name(p.name + '.bak').read_bytes(), data)
                 self.assertEqual(p.read_bytes()[-4:], data[-4:])
                 doc.edit(el, objtree.delete(el.state, 7))
-                self.assertEqual(namefiles.patch(p, {}), p.read_bytes())
+                self.assertEqual(namefiles.patch(p, namefiles.Moves()), p.read_bytes())
 
     def test_unknown_name_file_is_reported(self):
         doc = document()
@@ -95,6 +96,140 @@ class Structure(unittest.TestCase):
         doc.edit(el, objtree.delete(el.state, 1))
         doc.save()
         self.assertEqual(len(doc.name_notes), 1)
+
+
+def contents(doc: Document):
+    """Everything except the names, in the order of the file."""
+    return ([common.plain(t.state) for t in doc.trees], [e.state for e in doc.texts if e.kind != 'ted'],
+            [e.state for e in doc.images], len(doc.of_kind('ted')))
+
+
+class Elements(unittest.TestCase):
+    def test_new_file(self):
+        doc = Document(common.write(b'').with_name('neu.rsc'), create.empty_file())
+        self.assertFalse(doc.modified)
+        made = [create.create(doc, kind) for kind, _ in create.KINDS]
+        dialog, icon, cicon, image = made[0], made[4], made[5], made[6]
+        s = dialog.state
+        for typ, el in ((31, icon), (33, cicon), (23, image)):
+            s = objtree.insert(s, 0, [objtree.ObjState(0, typ, 0, 0, 0, 1, 1, 4, 4, ref=el)])
+        doc.edit(dialog, s)
+        self.assertTrue(doc.of_kind('menu') and objtree.is_menu(made[1].state))
+        doc.save()
+        again = Document(doc.path)
+        self.assertEqual([e.kind for e in again.trees], ['dialog', 'menu'])
+        self.assertEqual(contents(again), contents(doc))
+        self.assertEqual(again.res.warnings, [])
+
+    def test_add_copy_delete(self):
+        for kw in FORMATS:
+            doc = document(**kw)
+            before = contents(doc)
+            for el in list(doc.elements):
+                if create.can_copy(el):
+                    create.copy(doc, el)
+            for kind, _ in create.KINDS:
+                create.create(doc, kind)
+            doc.save()
+            grown = Document(doc.path)
+            self.assertEqual(contents(grown), contents(doc))
+            self.assertEqual(len(grown.trees), 6)
+            for d in (doc, grown):                               # with the running document and with a fresh one
+                d.path = common.write(d.data)
+                for el in d.trees[2:] + [e for e in d.texts if e.kind != 'ted'][2:]:
+                    d.delete(el)
+                for el in list(d.images):
+                    d.delete(el)                                 # those in use are refused
+                d.save()
+                small = Document(d.path)
+                self.assertEqual(contents(small), contents(d))
+                self.assertEqual(contents(small)[0], before[0])
+                self.assertEqual(contents(small)[1], before[1])
+                self.assertEqual([(e.kind, e.index) for e in small.elements], [(e.kind, e.index) for e in d.elements])
+                self.assertEqual(len(d.images), 3)               # the free image is gone, too
+            self.assertLessEqual(len(doc.data), len(document(**kw).data))
+
+    def test_delete_first_elements(self):
+        for kw in FORMATS:
+            doc = document(**kw)
+            copies = [create.copy(doc, e) for e in list(doc.images)]
+            doc.save()
+            for el in [doc.trees[0]] + doc.of_kind('alert') + doc.of_kind('icon')[:1] + doc.of_kind('cicon')[:1]:
+                doc.delete(el)
+                self.assertTrue(el.gone)
+            doc.save()
+            self.assertEqual(doc.trees[0].index, 0)
+            again = Document(doc.path)
+            self.assertEqual(contents(again), contents(doc))
+            self.assertEqual(len(again.images), len(copies) * 2 - 2)
+            doc.edit(doc.of_kind('string')[0], TextState(b'immer noch bearbeitbar'))
+            doc.edit(doc.trees[0], objtree.Menu(doc.trees[0].state).add_title(3, b' Neu ', b'  x')[0])
+            doc.save()
+            self.assertEqual(contents(Document(doc.path)), contents(doc))
+
+    def test_color_icon_numbers_in_objects(self):
+        doc = document()
+        first = doc.of_kind('cicon')[0]
+        second = create.copy(doc, first)
+        doc.edit(second, second.state.with_props(text=b'ZWEI'))
+        el = doc.of_kind('dialog')[0]
+        obj = next(o.obj for o in el.state.objects if o.ref is first)
+        s = objtree.delete(el.state, obj)
+        doc.edit(el, objtree.insert(s, 0, [objtree.ObjState(0, 33, 0, 0, 0, 1, 1, 4, 4, ref=second)]))
+        doc.save()
+        doc.delete(first)
+        doc.save()
+        o = next(o for o in rsc.parse(doc.data).objects if o.type == 33)
+        self.assertEqual((o.spec, o.item.text_raw), (0, b'ZWEI'))
+
+    def test_restore_and_undo(self):
+        doc = document()
+        el, icon = doc.of_kind('dialog')[0], doc.of_kind('icon')[0]
+        self.assertIn('0', doc.why_kept(icon))
+        doc.delete(icon)
+        self.assertFalse(icon.gone)
+        teds = len(doc.of_kind('ted'))
+        doc.delete(el)
+        self.assertEqual(len(doc.of_kind('ted')), 0)
+        doc.delete(icon)
+        self.assertTrue(icon.gone)
+        doc.undo(el)                                             # needs the icon again
+        self.assertFalse(el.gone or icon.gone or doc.modified)
+        self.assertEqual(len(doc.of_kind('ted')), teds)
+        self.assertEqual(doc.build(), doc.data)
+        doc.edit(el, objtree.delete(el.state, next(o.obj for o in el.state.objects if o.ref is icon)))
+        doc.delete(icon)
+        doc.save()
+        self.assertEqual(doc.of_kind('icon'), [])
+        doc.undo(el)                                             # the icon is long gone from the file
+        self.assertEqual(doc.of_kind('icon'), [icon])
+        doc.save()
+        self.assertEqual(contents(Document(doc.path)), contents(doc))
+
+    def test_deleting_a_new_element_leaves_nothing(self):
+        doc = document()
+        for kind, _ in create.KINDS:
+            doc.delete(create.create(doc, kind))
+        self.assertFalse(doc.modified)
+        self.assertEqual(doc.build(), doc.data)
+
+    def test_names_follow(self):
+        for suffix, data in name_files().items():
+            with self.subTest(suffix):
+                doc = document()
+                p = doc.path.with_suffix('.' + suffix)
+                p.write_bytes(data)
+                doc = Document(doc.path)
+                doc.delete(next(e for e in doc.texts if e.index == 0 and e.kind == 'alert'))
+                doc.save()
+                names = rsc.parse_names(p)
+                self.assertEqual((names.strings, names.trees, len(names.objects)), ({0: 'FREI'}, {0: 'DIALOG'}, 3))
+                self.assertEqual([e.name for e in doc.texts if e.kind != 'ted'], ['FREI'])
+                doc.delete(doc.trees[0])
+                doc.save()
+                names = rsc.parse_names(p)
+                self.assertEqual((names.strings, names.trees, names.objects), ({0: 'FREI'}, {}, {}))
+                self.assertEqual(doc.names.objects, {})
 
 
 if __name__ == '__main__':
