@@ -243,6 +243,21 @@ are lost. Alternatively, one language can be put into the opened file.
 After changes to the original, write the table over the old one: translations of unchanged texts stay, and empty cells
 show what is missing. Further columns of the table count as languages and are kept.
 
+### Comparing files
+
+“File → Compare with other file” opens a tab with all differences to another resource, such as an older version (`.bak`
+as well) or one in another language. Choosing the opened file itself shows the changes since it was last saved.
+
+- Both versions are shown side by side: changes are framed in orange, what is only here in green, what is only there in
+  red. In images, differing pixels are marked in red.
+- Inserted or moved elements and objects do not confuse the comparison. A line at the top tells whether the same header
+  file fits both versions.
+- “Take over other version” fetches an element from the other file, “Copy to here” one that is missing here.
+- “Disregard” hides differences in texts, position and size, looks, and names. What is hidden also stays unchanged when
+  taking over: a translated dialog can get a new layout and keep its texts.
+
+If two dialogs show different versions of the same image, the difference is listed with the image, not the dialog.
+
 ### Texts
 
 All fields work in the Atari character set, including control characters; the table on the right inserts any
@@ -289,6 +304,7 @@ Qt runs without a window, and the editor's settings are left untouched.
 | `src/namefiles.py` | brings name files up to date |
 | `src/header.py` | constants for C, Pascal, GFA-Basic and assembler |
 | `src/texteditors.py` | editors for strings, alerts and TEDINFOs |
+| `src/compare.py`, `src/compareview.py` | comparison of two resources |
 | `src/translation.py`, `src/translationdialog.py` | table of texts for translations |
 | `src/views.py`, `src/theme.py` | overviews; icons, GEM font and drawing helpers |
 | `src/rsc.py` | parser for RSC and name files |

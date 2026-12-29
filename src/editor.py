@@ -39,6 +39,7 @@ import theme
 import translation
 import writer
 from canvas import pix_image
+from compareview import ComparisonView
 from document import Document, Element, ImageElement, TextElement, TreeElement, level_colors
 from i18n import N_, tr
 from imageeditor import IMAGE_FILTER, ImageEditor
@@ -49,7 +50,7 @@ from translationdialog import LanguagesDialog, TranslationDialog
 from views import KEY, CategoryView, ElementTree, ErrorView, FileOverview, GoneView, NameDelegate
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.22'
+VERSION = '0.23'
 TABLE_FILES = N_('Tabellen (*.csv *.CSV *.tsv *.txt);;Alle Dateien (*)')
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
@@ -200,6 +201,7 @@ class MainWindow(QMainWindow):
         self.constants_menu = m.addMenu(tr('Konstanten schreiben'))
         for key, lang in header.LANGUAGES.items():
             self.constants_menu.addAction(tr(lang.title) + ' …', lambda k=key: self.write_constants(k))
+        self.a_compare = act(m, '', N_('Mit anderer Datei vergleichen …'), self.compare_dialog)
         self.translate_menu = m.addMenu(tr('Übersetzen'))
         self.translate_menu.addAction(tr('Tabelle der Texte schreiben') + ' …', lambda: self.write_table())
         self.translate_menu.addAction(tr('Übersetzte Tabelle einlesen') + ' …', lambda: self.read_table())
@@ -513,6 +515,8 @@ class MainWindow(QMainWindow):
         return next((k for k, v in self.tabs_by_key.items() if v is w), None)
 
     def tab_title(self, key: tuple) -> str:
+        if key[0] == 'compare':
+            return tr('Vergleich')
         el = self.element(key)
         if isinstance(el, ImageElement):
             return el.title
@@ -581,6 +585,8 @@ class MainWindow(QMainWindow):
         if self.loose == key:
             self.loose = None
         self.tabs.removeTab(i)
+        if isinstance(w, ComparisonView):
+            w.forget()
         if isinstance(w, (ImageEditor, ObjectEditor)):
             for name, area in w.panels.items():
                 self.docks[name].widget().removeWidget(area)
@@ -740,9 +746,9 @@ class MainWindow(QMainWindow):
         """Build the tree anew; the tabs follow their elements, whose numbers may have changed."""
         there = {id(e) for e in self.doc.elements}
         loose = self.tabs_by_key.get(self.loose)
-        for w in [w for w in self.tabs_by_key.values() if id(w.element) not in there]:
+        for w in [w for w in self.tabs_by_key.values() if w.element is not None and id(w.element) not in there]:
             self._drop_tab(self.tabs.indexOf(w))
-        self.tabs_by_key = {(w.element.kind, w.element.index): w for w in self.tabs_by_key.values()}
+        self.tabs_by_key = {k if w.element is None else (w.element.kind, w.element.index): w for k, w in self.tabs_by_key.items()}
         self.loose = next((k for k, w in self.tabs_by_key.items() if w is loose), None)
         opened = [k for k, it in self.nodes.items() if it.isExpanded()]
         current = self.where if self.tabs.currentIndex() == 0 else self._key_at(self.tabs.currentIndex())
@@ -1165,6 +1171,42 @@ class MainWindow(QMainWindow):
             report += notes
         (QMessageBox.warning if failed else QMessageBox.information)(self, tr('Sprachdateien'), '\n'.join(report))
 
+    # ------------------------------------------------------------------ Comparison
+
+    def compare_dialog(self):
+        name, _ = QFileDialog.getOpenFileName(self, tr('Mit welcher Datei vergleichen?'), str(self.doc.path),
+                                              tr('GEM-Resource-Dateien (*.rsc *.RSC *.Rsc *.bak);;Alle Dateien (*)'))
+        if name:
+            self.compare_with(Path(name))
+
+    def _other_file(self, path: Path) -> Document | None:
+        try:
+            return Document(path)
+        except (OSError, rsc.RscError) as e:
+            QMessageBox.critical(self, tr(APP_NAME), f'{path.name}: {e}')
+            return None
+
+    def compare_with(self, path: Path):
+        """There is one comparison at a time; the file itself shows what was changed since saving."""
+        other, key = self._other_file(path), ('compare',)
+        if other is None:
+            return
+        if key in self.tabs_by_key:
+            self._drop_tab(self.tabs.indexOf(self.tabs_by_key[key]))
+        view = ComparisonView(self.doc, other, lambda: (self.screen_mode, self.pal, self.threed))
+        view.opened.connect(lambda k: self.open_key(k, keep=True))
+        view.status.connect(self.statusBar().showMessage)
+        view.delete_wanted.connect(self.delete_element)
+
+        def again():
+            new = self._other_file(view.other.path)
+            if new is not None:
+                view.set_other(new)
+        view.reload_wanted.connect(again)
+        self.tabs_by_key[key] = view
+        self.tabs.setCurrentIndex(self.tabs.addTab(view, tr('Vergleich')))
+        self.tabs.setTabToolTip(self.tabs.indexOf(view), str(path))
+
     def _delete_node(self):
         it = self.tree.currentItem()
         self.delete_element(self.element(it.data(0, KEY)) if it is not None else None)
@@ -1175,6 +1217,7 @@ class MainWindow(QMainWindow):
         self.new_menu.setEnabled(self.doc is not None)
         self.constants_menu.setEnabled(self.doc is not None)
         self.translate_menu.setEnabled(self.doc is not None)
+        self.a_compare.setEnabled(self.doc is not None)
         self.a_rename.setEnabled(bool(el and not el.gone and el.state is not None))
         self.a_copy.setEnabled(bool(el and create.can_copy(el)))
         self.a_clip_copy.setEnabled(self.doc is not None)
@@ -1228,6 +1271,8 @@ class MainWindow(QMainWindow):
                 w.set_palette(self.pal, self.screen_mode.aspect)
             elif isinstance(w, (TextEditor, ObjectEditor)):
                 w.reload()
+            elif isinstance(w, ComparisonView):
+                w.refresh()
         for e in self.doc.images:
             self._node_icon(self.nodes[e.kind, e.index], e)
         self._stale = True

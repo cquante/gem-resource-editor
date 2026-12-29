@@ -250,6 +250,22 @@ gehen dabei verloren. Statt dessen lässt sich eine Sprache auch in die geöffne
 Nach Änderungen am Original schreibt man die Tabelle über die alte: Übersetzungen unveränderter Texte bleiben, und leere
 Zellen zeigen, was noch fehlt. Weitere Spalten der Tabelle gelten als Sprachen und bleiben erhalten.
 
+### Dateien vergleichen
+
+„Datei → Mit anderer Datei vergleichen“ öffnet einen Reiter mit allen Unterschieden zu einer anderen Resource, etwa einer
+älteren Fassung (auch `.bak`) oder einer Sprachfassung. Wer die geöffnete Datei selbst wählt, sieht die Änderungen seit
+dem letzten Speichern.
+
+- Beide Fassungen stehen nebeneinander: Geändertes ist orange umrahmt, was es nur hier gibt grün, was es nur dort gibt
+  rot. Bei Bildern sind verschiedene Pixel rot unterlegt.
+- Eingefügte oder verschobene Elemente und Objekte bringen den Vergleich nicht durcheinander. Eine Zeile oben sagt, ob
+  dieselbe Header-Datei zu beiden Fassungen passt.
+- „Andere Fassung übernehmen“ holt ein Element aus der anderen Datei, „Hierher kopieren“ eines, das hier fehlt.
+- Unter „Nicht beachten“ lassen sich Texte, Lage und Größe, Aussehen und Namen ausblenden. Was ausgeblendet ist, bleibt
+  auch beim Übernehmen unverändert: So bekommt ein übersetzter Dialog eine neue Anordnung und behält seine Texte.
+
+Zeigen zwei Dialoge verschiedene Fassungen desselben Bildes, steht der Unterschied beim Bild, nicht beim Dialog.
+
 ### Texte
 
 Alle Felder arbeiten im Atari-Zeichensatz, auch mit Steuerzeichen; die Tabelle rechts fügt jedes Zeichen ein.
@@ -295,6 +311,7 @@ Qt läuft ohne Fenster, und die Einstellungen des Editors bleiben unberührt.
 | `src/namefiles.py` | hält Namensdateien aktuell |
 | `src/header.py` | Konstanten für C, Pascal, GFA-Basic und Assembler |
 | `src/texteditors.py` | Editoren für Strings, Alerts und TEDINFOs |
+| `src/compare.py`, `src/compareview.py` | Vergleich zweier Resourcen |
 | `src/translation.py`, `src/translationdialog.py` | Tabelle der Texte für Übersetzungen |
 | `src/views.py`, `src/theme.py` | Übersichten; Symbole, GEM-Schrift und Zeichenhilfen |
 | `src/rsc.py` | Parser für RSC- und Namensdateien |

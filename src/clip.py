@@ -215,25 +215,35 @@ def shared_images(doc: Document, clip: Clip) -> list[ImageElement]:
     return out
 
 
-def _adopted(doc: Document, state: TreeState, images: dict[int, ImageElement]) -> TreeState:
+def adopted(doc: Document, state: TreeState, own=lambda o: None, images: dict[int, ImageElement] | None = None) -> TreeState:
     """
     A tree of another file with TEDINFOs and images in this one; an image the file already has
-    is not added again. images: what has been brought along so far.
+    is not added again. own: what an object is to show instead, an element or the state of a new
+    TEDINFO; images: what has been brought along so far.
     """
+    images = {} if images is None else images
+
     def image(old: ImageElement) -> ImageElement:
         if id(old) not in images:
             # what an object shows is a bitmap, even if it has the size of a mouse cursor
             images[id(old)] = _shared(doc, *((old.kind, old.state) if old.kind != 'cursor' else ('image', read_state(old.items[0], 'image'))))
         return images[id(old)]
 
-    ref = lambda r: None if r is None else image(r) if isinstance(r, ImageElement) else doc.new_ted(r.state)
-    return create.fresh_tree(state, lambda o: ref(o.ref))
+    def ref(o: ObjState):
+        r = own(o)
+        if isinstance(r, Element):
+            return r
+        if r is not None:
+            return doc.new_ted(r)
+        return None if o.ref is None else image(o.ref) if isinstance(o.ref, ImageElement) else doc.new_ted(o.ref.state)
+
+    return create.fresh_tree(state, ref)
 
 
-def _transfer(doc: Document, kind: str, state, images: dict[int, ImageElement], name: str = '') -> Element:
+def _transfer(doc: Document, kind: str, state, images: dict[int, ImageElement], name: str = '', own=lambda o: None) -> Element:
     """Add an element of another file."""
     if isinstance(state, TreeState):
-        state = _adopted(doc, state, images)
+        state = adopted(doc, state, own, images)
     return doc.add(kind, create.fitting(state), name, quiet=True)
 
 
@@ -250,17 +260,17 @@ def _named(doc: Document, e: Entry) -> tuple[str, object]:
 
 def paste_objects(doc: Document, clip: Clip) -> list[list[ObjState]]:
     """The copied objects, each with everything below it, to be inserted into a tree of the file."""
-    state = _adopted(doc, _named(doc, clip.objects)[1], {})
+    state = adopted(doc, _named(doc, clip.objects)[1])
     return [extract(state, c, names=True) for c in state.get(0).children]
 
 
-def paste(doc: Document, clip: Clip) -> list[Element]:
-    """New elements with all properties; names come along unless the file already has them."""
+def paste(doc: Document, clip: Clip, own=lambda o: None) -> list[Element]:
+    """New elements with all properties; names come along unless the file already has them. own: see adopted()."""
     images: dict[int, ImageElement] = {}
     out = []
     for e in clip.entries:
         name, state = _named(doc, e)
-        out.append(_transfer(doc, e.kind, state, images, name))
+        out.append(_transfer(doc, e.kind, state, images, name, own))
     if out:
         doc.notify(out[-1])
     return out
