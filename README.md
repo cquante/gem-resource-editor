@@ -229,9 +229,10 @@ example (character set UTF-8, separator semicolon). Each language gets a column 
 untranslated. If there already is a resource in the other language with the same structure, “Fill from RSC file” fills the
 column from it.
 
-“Read translated table” asks for the language, shows what will change, and where there is a problem, before anything is
-taken over, and saves the result as a file of its own if desired, such as `QED_EN.RSC`. It is best to keep one version as
-the original from which all other languages are made.
+“Read translated table” shows for each language how much is translated and where there is a problem, and creates files of
+their own for all checked languages next to the original, such as `QED_EN.RSC` and `QED_FR.RSC`, including name files.
+The original stays unchanged. Files that are there already are written anew after a question; adjustments made in them
+are lost. Alternatively, one language can be put into the opened file.
 
 - Not taken over are texts with characters the Atari does not have, templates with another number of input positions,
   alerts with another structure, and texts whose original is no longer in the resource.

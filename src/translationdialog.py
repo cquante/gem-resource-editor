@@ -119,60 +119,96 @@ class LanguagesDialog(QDialog):
 
 
 class TranslationDialog(QDialog):
+    """Which languages become files of their own; or one of them goes into the opened file."""
+
     def __init__(self, parent: QWidget | None, doc: Document, table: translation.Table, name: str):
         super().__init__(parent)
         self.doc, self.table = doc, table
+        self.into_open = False                                 # how the dialog was accepted
+        self.targets = translation.targets(doc.path, table.languages)
+        self.plans: dict[str, translation.Plan] = {}
         self.setWindowTitle(tr('Übersetzung einlesen: {name}', name=name))
-        self.resize(820, 460)
+        self.resize(860, 560)
         lay = QVBoxLayout(self)
-        row = QHBoxLayout()
-        lay.addLayout(row)
-        self.language = QComboBox()
-        self.language.addItems(table.languages)
-        self.language.currentIndexChanged.connect(lambda _: self.refresh())
-        row.addWidget(QLabel(tr('Sprache')))
-        row.addWidget(self.language)
-        row.addStretch(1)
-        self.summary = QLabel()
-        self.summary.setWordWrap(True)
-        lay.addWidget(self.summary)
+        lay.addWidget(QLabel(tr('Aus jeder angehakten Sprache wird eine eigene Datei; die geöffnete bleibt, wie sie ist.')))
+        self.languages = QTreeWidget()
+        self.languages.setHeaderLabels([tr('Sprache'), tr('Datei'), tr('Texte')])
+        self.languages.setRootIsDecorated(False)
+        for n in table.languages:
+            it = QTreeWidgetItem([n, self.targets[n].name + (' ' + tr('(vorhanden)') if self.targets[n].exists() else '')])
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            it.setCheckState(0, Qt.CheckState.Unchecked)
+            self.languages.addTopLevelItem(it)
+        lay.addWidget(self.languages, 2)
         self.menus = QCheckBox(tr('Menüs an die neuen Textlängen anpassen'))
         self.menus.setChecked(True)
         self.repeat = QCheckBox(tr('Gleiche Texte ohne eigene Übersetzung ebenso übersetzen'))
         for box in (self.menus, self.repeat):
             box.toggled.connect(self.refresh)
             lay.addWidget(box)
-        self.save_as = QCheckBox()
-        self.save_as.setChecked(True)
-        self.save_as.setToolTip(tr('Die geöffnete Datei bleibt dann, wie sie ist'))
-        lay.addWidget(self.save_as)
+        self.summary = QLabel()
+        lay.addWidget(self.summary)
         self.list = QTreeWidget()
         self.list.setHeaderLabels([tr('Stelle'), tr('Text'), tr('Hinweis')])
         self.list.setRootIsDecorated(False)
         self.list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        lay.addWidget(self.list, 1)
+        lay.addWidget(self.list, 3)
         B = QDialogButtonBox.StandardButton
         self.buttons = QDialogButtonBox(B.Ok | B.Cancel)
-        self.buttons.button(B.Ok).setText(tr('Übernehmen'))
+        self.files_button = self.buttons.button(B.Ok)
+        self.files_button.setText(tr('Sprachdateien anlegen'))
         self.buttons.button(B.Cancel).setText(tr('Abbrechen'))
+        self.open_button = self.buttons.addButton('', QDialogButtonBox.ButtonRole.ActionRole)
+        self.open_button.setToolTip(tr('Ändert die Texte der geöffneten Datei; gespeichert wird sie erst mit „Speichern“'))
+        self.open_button.clicked.connect(self._accept_open)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         lay.addWidget(self.buttons)
         self.refresh()
+        for i, n in enumerate(table.languages):                # a column without any text makes no file
+            if self.plans[n].count or self.plans[n].same:
+                self.languages.topLevelItem(i).setCheckState(0, Qt.CheckState.Checked)
+        self.languages.setCurrentItem(self.languages.topLevelItem(0))
+        self.languages.currentItemChanged.connect(lambda *_: self._show())
+        self.languages.itemChanged.connect(lambda *_: self._enable())
+        self._show()
+
+    @property
+    def language(self) -> str:
+        """The language whose notes are shown."""
+        it = self.languages.currentItem()
+        return it.text(0) if it is not None else self.table.languages[0]
+
+    def chosen(self) -> list[str]:
+        items = [self.languages.topLevelItem(i) for i in range(self.languages.topLevelItemCount())]
+        return [it.text(0) for it in items if it.checkState(0) == Qt.CheckState.Checked]
+
+    def _accept_open(self):
+        self.into_open = True
+        self.accept()
 
     def refresh(self):
-        self.target = translation.path_for(self.doc.path, self.language.currentText())
-        self.save_as.setText(tr('Danach als eigene Datei speichern ({name})', name=self.target.name))
-        self.plan = p = translation.plan(self.doc, self.table.column(self.language.currentText()), self.menus.isChecked(), self.repeat.isChecked())
-        refused = sum(n.refused for n in p.notes)
-        parts = [tr('{n} Texte werden geändert.', n=p.count)]
-        for n, text in ((p.same, tr('{n} stimmen schon überein.', n=p.same)), (p.empty, tr('{n} sind nicht übersetzt.', n=p.empty)),
-                        (refused, tr('{n} lassen sich nicht übernehmen.', n=refused))):
-            if n:
-                parts.append(text)
-        self.summary.setText(' '.join(parts))
+        for i, n in enumerate(self.table.languages):
+            p = self.plans[n] = translation.plan(self.doc, self.table.column(n), self.menus.isChecked(), self.repeat.isChecked())
+            refused = sum(x.refused for x in p.notes)
+            parts = [tr('{n} übersetzt', n=p.count + p.same)]
+            for count, text in ((p.empty, tr('{n} fehlen', n=p.empty)), (refused, tr('{n} abgelehnt', n=refused)),
+                                (len(p.notes) - refused, tr('{n} Hinweise', n=len(p.notes) - refused))):
+                if count:
+                    parts.append(text)
+            self.languages.topLevelItem(i).setText(2, ', '.join(parts))
+        for i in range(3):
+            self.languages.resizeColumnToContents(i)
+            self.languages.setColumnWidth(i, self.languages.columnWidth(i) + 16)
+        self._show()
+
+    def _show(self):
+        """Notes about the current language."""
+        notes = self.plans[self.language].notes
+        self.summary.setText(tr('{language}: Hinweise zu {n} Texten', language=self.language, n=len(notes)) if notes else
+                             tr('{language}: keine Hinweise', language=self.language))
         self.list.clear()
-        for n in p.notes:
+        for n in notes:
             it = QTreeWidgetItem([n.key, n.text, (tr('Nicht übernommen: {what}', what=n.what) if n.refused else n.what)])
             it.setFont(1, theme.gem_font())
             for i in (1, 2):
@@ -181,5 +217,9 @@ class TranslationDialog(QDialog):
         for i, limit in ((0, 120), (1, 300)):
             self.list.resizeColumnToContents(i)
             self.list.setColumnWidth(i, min(limit, self.list.columnWidth(i) + 12))
-        self.list.setVisible(bool(p.notes))
-        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(p.count > 0)
+        self._enable()
+
+    def _enable(self):
+        self.files_button.setEnabled(bool(self.chosen()))
+        self.open_button.setText(tr('{language} in die geöffnete Datei übernehmen', language=self.language))
+        self.open_button.setEnabled(self.plans[self.language].count > 0)

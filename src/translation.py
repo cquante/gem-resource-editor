@@ -215,12 +215,27 @@ LANGUAGES = {'Deutsch': 'DE', 'English': 'EN', 'Français': 'FR', 'Italiano': 'I
              'Nederlands': 'NL', 'Svenska': 'SV', 'Dansk': 'DA', 'Norsk': 'NO', 'Suomi': 'FI'}
 
 
-def path_for(path: Path, language: str) -> Path:
-    """QED.RSC -> QED_EN.RSC, within the 8 characters of TOS if the name kept to them before."""
-    code = LANGUAGES.get(language) or ''.join(c for c in language if c.isascii() and c.isalnum())[:2].upper() or 'XX'
-    code = '_' + (code if path.stem.upper() == path.stem else code.lower())
-    stem = path.stem[:8 - len(code)] if len(path.stem) <= 8 else path.stem
-    return path.with_name(stem + code + path.suffix)
+def targets(path: Path, languages: list[str]) -> dict[str, Path]:
+    """QED.RSC -> QED_EN.RSC for each language, within the 8 characters of TOS if the name kept to them before.
+    A file that is there already is found in any upper/lower case."""
+    try:
+        there = {p.name.lower(): p for p in path.parent.iterdir()}
+    except OSError:
+        there = {}
+    out, taken = {}, {path.name.lower()}
+    for language in languages:
+        code = LANGUAGES.get(language) or ''.join(c for c in language if c.isascii() and c.isalnum())[:2].upper() or 'XX'
+        n = 1
+        while True:
+            end = '_' + code + (str(n) if n > 1 else '')
+            stem = path.stem[:8 - len(end)] if len(path.stem) <= 8 else path.stem
+            name = stem + (end if path.stem.upper() == path.stem else end.lower()) + path.suffix
+            if name.lower() not in taken:
+                break
+            n += 1
+        taken.add(name.lower())
+        out[language] = there.get(name.lower(), path.with_name(name))
+    return out
 
 
 # --------------------------------------------------------------------------- Taking it over
@@ -391,6 +406,15 @@ def apply(doc: Document, plan: Plan) -> None:
     """Every element gets its own undo step."""
     for el, state in plan.changes:
         doc.edit(el, state)
+
+
+def create(source: Path, target: Path, rows: list[Row], menus: bool, repeat: bool) -> tuple[Plan, list[str]]:
+    """Write a version in another language; name files come along. Also returns complaints about those."""
+    doc = Document(source)
+    done = plan(doc, rows, menus, repeat)
+    apply(doc, done)
+    doc.save(target)
+    return done, doc.name_notes
 
 
 def is_table(path: Path) -> Table | None:

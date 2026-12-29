@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Table of texts: writing, what spreadsheets do to it, checks, menus, and the way through the window."""
 import unittest
-from pathlib import Path
 from unittest import mock
 
 import common
@@ -185,10 +184,14 @@ class Table(unittest.TestCase):
         self.assertEqual({r.key.split('.')[0] for r in translation.from_resource(self.doc, other)}, {'T1', 'S0', 'S1'})
 
     def test_file_name(self):
-        name = lambda file, language: translation.path_for(Path(file), language).name
-        self.assertEqual([name('QED.RSC', 'English'), name('GEMBENCH.RSC', 'Français'), name('program.rsc', 'Deutsch'),
-                          name('langer_name.rsc', 'English'), name('A.RSC', 'Klingonisch'), name('A.RSC', '日本')],
-                         ['QED_EN.RSC', 'GEMBE_FR.RSC', 'progr_de.rsc', 'langer_name_en.rsc', 'A_KL.RSC', 'A_XX.RSC'])
+        name = lambda file, *languages: [p.name for p in translation.targets(common.TMP / file, list(languages)).values()]
+        self.assertEqual(name('QED.RSC', 'English', 'Français', 'Klingonisch', '日本'), ['QED_EN.RSC', 'QED_FR.RSC', 'QED_KL.RSC', 'QED_XX.RSC'])
+        self.assertEqual(name('GEMBENCH.RSC', 'English') + name('program.rsc', 'Deutsch') + name('langer_name.rsc', 'English'),
+                         ['GEMBE_EN.RSC', 'progr_de.rsc', 'langer_name_en.rsc'])
+        self.assertEqual(name('ABCDE_EN.RSC', 'English', 'Englisch', 'EN'), ['ABCD_EN2.RSC', 'ABCD_EN3.RSC', 'ABCD_EN4.RSC'])
+        path = common.sample()
+        path.with_name('TEST_EN.RSC').touch()
+        self.assertEqual(translation.targets(path, ['English'])['English'].name, 'TEST_EN.RSC')
 
 
 class Window(unittest.TestCase):
@@ -244,26 +247,76 @@ class Window(unittest.TestCase):
         self.table.write_text('Einkaufsliste')
         self.assertEqual((self.write(lambda d: self.fail()), self.table.read_text()), (1, 'Einkaufsliste'))
 
-    def test_read(self):
-        texts = {'English': rows(self.w.doc, T0_O1='Hello €', S1='free'), 'Français': rows(self.w.doc, S1='libre', T0_O1='Bonjour')}
+    def read(self, act, answer=QMessageBox.StandardButton.Yes):
+        """Texts of the questions asked and of the report."""
+        def run(d):
+            act(d)
+            return True
+        with mock.patch.object(QFileDialog, 'getOpenFileName', return_value=(str(self.table), '')), \
+                mock.patch.object(QMessageBox, 'question', return_value=answer) as asked, \
+                mock.patch.object(QMessageBox, 'information') as told, mock.patch.object(QMessageBox, 'warning') as warned, \
+                mock.patch.object(editor.TranslationDialog, 'exec', run):
+            self.w.read_table()
+        return [c.args[2] for m in (asked, told, warned) for c in m.call_args_list]
+
+    def fill_table(self):
+        texts = {'English': rows(self.w.doc, T0_O1='Hello €', S1='free'), 'Français': rows(self.w.doc, S1='libre', T0_O1='Bonjour'), 'Dansk': []}
         self.table.write_bytes(translation.write(self.w.doc, texts)[0])
-        before, seen = self.path.read_bytes(), []
+
+    def test_language_files(self):
+        self.w.doc.rename(self.w.doc.of_kind('dialog')[0], 'MAIN')
+        self.w.doc.save()
+        self.fill_table()
+        folder, before = self.path.parent, self.path.read_bytes()
+        seen = []
 
         def look(d):
-            seen.append((d.summary.text(), d.list.topLevelItemCount(), d.save_as.text()))
-            d.language.setCurrentText('Français')
-            seen.append(d.target.name)
-            return True
+            seen.append((d.chosen(), d.language, d.list.topLevelItemCount(), [d.languages.topLevelItem(i).text(2) for i in range(3)]))
+            d.languages.setCurrentItem(d.languages.topLevelItem(1))
+            seen.append((d.language, d.list.topLevelItemCount()))
+        told = self.read(look)
+        self.assertEqual(seen, [(['English', 'Français'], 'English', 1, ['1 übersetzt, 10 fehlen, 1 abgelehnt', '2 übersetzt, 10 fehlen', '0 übersetzt, 12 fehlen']),
+                                ('Français', 0)])
+        self.assertEqual(told, ['test_en.rsc: 1 Texte übersetzt, 10 fehlen, 1 abgelehnt\ntest_fr.rsc: 2 Texte übersetzt, 10 fehlen'])
+        self.assertEqual((self.path.read_bytes(), self.w.doc.path, self.w.doc.modified), (before, self.path, False))
+        for name, text in (('test_en.rsc', b'free'), ('test_fr.rsc', b'libre')):
+            doc = Document(folder / name)
+            self.assertEqual((doc.of_kind('string')[0].state.text, doc.of_kind('dialog')[0].name), (text, 'MAIN'))
+        self.assertFalse((folder / 'test_da.rsc').exists())
 
-        target = self.path.with_name('test_fr.rsc')
-        with mock.patch.object(QFileDialog, 'getOpenFileName', return_value=(str(self.table), '')), \
-                mock.patch.object(QFileDialog, 'getSaveFileName', side_effect=lambda *a: (a[2], '')) as saved, \
-                mock.patch.object(editor.TranslationDialog, 'exec', look):
-            self.w.read_table()
-        self.assertEqual(seen, [('1 Texte werden geändert. 10 sind nicht übersetzt. 1 lassen sich nicht übernehmen.', 1,
-                                 'Danach als eigene Datei speichern (test_en.rsc)'), 'test_fr.rsc'])
-        self.assertEqual((saved.call_count, self.path.read_bytes(), self.w.doc.path), (1, before, target))
-        self.assertEqual(Document(target).of_kind('string')[0].state.text, b'libre')
+        made = (folder / 'test_en.rsc').read_bytes()                                 # there already: ask first
+        (folder / 'test_en.rsc').write_bytes(b'mine')
+        told = self.read(lambda d: None, QMessageBox.StandardButton.Cancel)
+        self.assertEqual((len(told), (folder / 'test_en.rsc').read_bytes()), (1, b'mine'))
+        self.assertIn('test_en.rsc, test_fr.rsc', told[0])
+        self.assertEqual(len(self.read(lambda d: None)), 2)
+        self.assertEqual((folder / 'test_en.rsc').read_bytes(), made)
+
+    def test_unsaved(self):
+        self.fill_table()
+        self.w.doc.edit(self.w.doc.of_kind('alert')[0], translation.TextState(b'[1][x][OK|Abbruch]'))
+        self.assertEqual(len(self.read(lambda d: None, QMessageBox.StandardButton.Cancel)), 1)
+        self.assertFalse(self.path.with_name('test_en.rsc').exists())
+        self.read(lambda d: None, QMessageBox.StandardButton.Save)
+        self.assertEqual(Document(self.path.with_name('test_en.rsc')).of_kind('alert')[0].state.text, b'[1][x][OK|Abbruch]')
+
+    def test_not_writable(self):
+        self.fill_table()
+        with mock.patch.object(Document, 'save', side_effect=OSError('voll')):
+            told = self.read(lambda d: None)
+        self.assertEqual(told, ['test_en.rsc: nicht geschrieben, voll\ntest_fr.rsc: nicht geschrieben, voll'])
+
+    def test_into_open(self):
+        self.fill_table()
+
+        def act(d):
+            d.languages.setCurrentItem(d.languages.topLevelItem(2))
+            self.assertFalse(d.open_button.isEnabled())
+            d.languages.setCurrentItem(d.languages.topLevelItem(1))
+            d.open_button.click()
+        self.assertEqual(self.read(act), [])
+        self.assertEqual((self.w.doc.of_kind('string')[0].state.text, self.w.doc.modified), (b'libre', True))
+        self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()), ['test.csv', 'test.rsc'])
 
 
 if __name__ == '__main__':

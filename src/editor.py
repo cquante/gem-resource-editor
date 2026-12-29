@@ -49,7 +49,7 @@ from translationdialog import LanguagesDialog, TranslationDialog
 from views import KEY, CategoryView, ElementTree, ErrorView, FileOverview, GoneView, NameDelegate
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.21'
+VERSION = '0.22'
 TABLE_FILES = N_('Tabellen (*.csv *.CSV *.tsv *.txt);;Alle Dateien (*)')
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
@@ -328,10 +328,10 @@ class MainWindow(QMainWindow):
     def save(self) -> bool:
         return self.doc is not None and (self.save_as() if self.doc.untitled else self._save(None))
 
-    def save_as(self, target: Path | None = None) -> bool:
+    def save_as(self) -> bool:
         if self.doc is None:
             return False
-        name, _ = QFileDialog.getSaveFileName(self, tr('Speichern unter'), str(target or self.doc.path),
+        name, _ = QFileDialog.getSaveFileName(self, tr('Speichern unter'), str(self.doc.path),
                                               tr('GEM-Resource-Dateien (*.rsc *.RSC *.Rsc);;Alle Dateien (*)'))
         return bool(name) and self._save(name)
 
@@ -1127,11 +1127,43 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, tr(APP_NAME), str(e))
             return
         dialog = TranslationDialog(self, self.doc, table, Path(name).name)
-        if dialog.exec():
-            translation.apply(self.doc, dialog.plan)
-            self.statusBar().showMessage(tr('{n} Texte übernommen; in die Datei kommen sie mit „Speichern“', n=dialog.plan.count), 8000)
-            if dialog.save_as.isChecked():
-                self.save_as(dialog.target)
+        if not dialog.exec():
+            return
+        if dialog.into_open:
+            p = dialog.plans[dialog.language]
+            translation.apply(self.doc, p)
+            self.statusBar().showMessage(tr('{n} Texte übernommen; in die Datei kommen sie mit „Speichern“', n=p.count), 8000)
+        else:
+            self._language_files(dialog)
+
+    def _language_files(self, dialog: TranslationDialog):
+        """A file for each chosen language, made from the opened one as it is on the disk."""
+        B = QMessageBox.StandardButton
+        if self.doc.modified or self.doc.untitled:
+            if QMessageBox.question(self, tr(APP_NAME), tr('Die Sprachdateien entstehen aus der gespeicherten Datei. Jetzt speichern?'),
+                                    B.Save | B.Cancel, B.Save) != B.Save or not self.save():
+                return
+        languages = dialog.chosen()
+        targets = translation.targets(self.doc.path, dialog.table.languages)             # saving may have named the file
+        there = [targets[n].name for n in languages if targets[n].exists()]
+        if there and QMessageBox.question(
+                self, tr(APP_NAME), tr('Schon vorhanden: {list}\n\nNeu anlegen? Was darin von Hand geändert wurde, etwa breitere Knöpfe, geht verloren.',
+                                       list=', '.join(there)), B.Yes | B.Cancel, B.Cancel) != B.Yes:
+            return
+        report, failed = [], False
+        for n in languages:
+            name = targets[n].name
+            try:
+                p, notes = translation.create(self.doc.path, targets[n], dialog.table.column(n), dialog.menus.isChecked(), dialog.repeat.isChecked())
+            except (OSError, writer.WriteError, rsc.RscError) as e:
+                report.append(tr('{name}: nicht geschrieben, {e}', name=name, e=e))
+                failed = True
+                continue
+            refused = sum(x.refused for x in p.notes)
+            report.append(tr('{name}: {n} Texte übersetzt', name=name, n=p.count + p.same)
+                          + (', ' + tr('{n} fehlen', n=p.empty) if p.empty else '') + (', ' + tr('{n} abgelehnt', n=refused) if refused else ''))
+            report += notes
+        (QMessageBox.warning if failed else QMessageBox.information)(self, tr('Sprachdateien'), '\n'.join(report))
 
     def _delete_node(self):
         it = self.tree.currentItem()

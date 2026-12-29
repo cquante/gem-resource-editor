@@ -236,9 +236,10 @@ LibreOffice Calc (Zeichensatz UTF-8, Trennzeichen Semikolon). Jede Sprache bekom
 bleiben unübersetzt. Gibt es schon eine Resource in der anderen Sprache mit gleichem Aufbau, füllt „Aus RSC-Datei
 füllen“ die Spalte daraus.
 
-„Übersetzte Tabelle einlesen“ fragt nach der Sprache, zeigt vor dem Übernehmen, was sich ändert und wo es klemmt, und
-speichert das Ergebnis auf Wunsch als eigene Datei, etwa `QED_EN.RSC`. Am besten bleibt eine Fassung das Original, aus
-der alle anderen Sprachen entstehen.
+„Übersetzte Tabelle einlesen“ zeigt für jede Sprache, wie viel übersetzt ist und wo es klemmt, und legt für alle
+angehakten Sprachen eigene Dateien neben dem Original an, etwa `QED_EN.RSC` und `QED_FR.RSC`, samt Namensdateien. Das
+Original bleibt unverändert. Sind die Dateien schon da, werden sie nach Rückfrage neu geschrieben; Anpassungen darin
+gehen dabei verloren. Statt dessen lässt sich eine Sprache auch in die geöffnete Datei übernehmen.
 
 - Nicht übernommen werden Texte mit Zeichen, die der Atari nicht hat, Schablonen mit einer anderen Zahl von
   Eingabestellen, Alerts mit anderem Aufbau und Texte, deren Original nicht mehr in der Resource steht.
