@@ -470,7 +470,12 @@ class Gui(unittest.TestCase):
         ask = editor.QFileDialog.getSaveFileName
         editor.QFileDialog.getSaveFileName = lambda *a: (str(target), '')
         try:
-            w.write_header()
+            w.write_constants('c')
+            QTest.qWait(1)
+            target = target.with_suffix('.inc')
+            w.write_constants('pascal')
+            self.assertRegex(target.read_text(), r'BILDCHEN += +5;')
+            target = target.with_suffix('.h')
         finally:
             editor.QFileDialog.getSaveFileName = ask
         self.assertRegex(target.read_text(), r'#define BILDCHEN +5 ')

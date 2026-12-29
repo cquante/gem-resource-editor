@@ -845,15 +845,15 @@ class Document:
     def uses_of_name(self, name: str) -> int:
         return sum(n == name for n, _ in self.numbered_names()[0].values())
 
-    def header(self, title: str | None = None) -> tuple[str, list[str]]:
-        """C header for the file as it is after saving, and complaints about names."""
+    def constants(self, language: str, title: str | None = None) -> tuple[str, list[str]]:
+        """Constants for the file as it is after saving, and complaints about names. language: see header.LANGUAGES."""
         types = {(i, o.obj): o.type for i, el in enumerate(e for e in self.trees if not e.gone)
                  for o in (el.state.objects if el.state is not None else ())}
-        return header.generate(self.numbered_names()[0], types, title or self.path.name)
+        return header.generate(self.numbered_names()[0], types, title or self.path.name, language)
 
-    def write_header(self, path: str | Path) -> list[str]:
+    def write_constants(self, path: str | Path, language: str, title: str | None = None) -> list[str]:
         """Returns complaints about names."""
-        text, problems = self.header()
+        text, problems = self.constants(language, title)
         self._write(Path(path), text.encode('ascii', 'replace'), header.MARK)
         return problems
 
@@ -889,7 +889,7 @@ class Document:
         return backup
 
     def save(self, path: str | Path | None = None) -> Path | None:
-        """Returns the backup copy created, or None. Name files and our own header are carried along."""
+        """Returns the backup copy created, or None. Name files and constants written by us are carried along."""
         target = Path(path or self.path).resolve()
         data = self.build()
         fresh = self.verify(data)
@@ -913,11 +913,8 @@ class Document:
         try:
             if full and (moves or changed) and not self.names_error and all(p.suffix.lower() == '.rsm' for p in found):
                 self._write(target.with_suffix('.HRD' if target.suffix.isupper() else '.hrd'), namefiles.new_hrd(full))
-            old = header.find(target)
-            if old is not None:
-                text, problems = self.header(target.name)
-                self._write(old, text.encode('ascii', 'replace'), header.MARK)
-                notes += problems
+            for old, language in header.find(target).items():
+                notes += self.write_constants(old, language, target.name)
         except (OSError, ValueError) as e:                     # the resource itself has been written
             notes.append(str(e))
         self.name_notes = [n for n in notes if n]

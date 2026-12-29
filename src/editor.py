@@ -41,7 +41,7 @@ from texteditors import EDITORS, TextEditor
 from views import KEY, CategoryView, ErrorView, FileOverview, GoneView, NameDelegate
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.6'
+VERSION = '0.7'
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
               ('cursor', N_('Mauszeiger')))
@@ -169,7 +169,9 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         self.a_save = act(m, 'document-save', N_('Speichern'), self.save, SK.Save)
         self.a_save_as = act(m, 'document-save-as', N_('Speichern unter …'), self.save_as, 'Ctrl+Shift+S')
-        self.a_header = act(m, 'document-export', N_('Header-Datei schreiben …'), self.write_header)
+        self.constants_menu = m.addMenu(tr('Konstanten schreiben'))
+        for key, lang in header.LANGUAGES.items():
+            self.constants_menu.addAction(tr(lang.title) + ' …', lambda k=key: self.write_constants(k))
         m.addSeparator()
         act(m, '', N_('Beenden'), self.close, 'Ctrl+Q')
         m = self.menuBar().addMenu(tr('&Bearbeiten'))
@@ -758,26 +760,32 @@ class MainWindow(QMainWindow):
         if name and self.doc.uses_of_name(name) > 1:
             self.statusBar().showMessage(tr('Den Namen „{name}“ gibt es mehrfach', name=name), 8000)
 
-    def write_header(self):
+    def write_constants(self, language: str):
         """The numbers have to match the file, therefore save first."""
         if self.doc.modified or self.doc.untitled:
             B = QMessageBox.StandardButton
-            if QMessageBox.question(self, tr(APP_NAME), tr('Die Header-Datei muss zur gespeicherten Datei passen. Jetzt speichern?'),
+            if QMessageBox.question(self, tr(APP_NAME), tr('Die Konstanten müssen zur gespeicherten Datei passen. Jetzt speichern?'),
                                     B.Save | B.Cancel, B.Save) != B.Save or not self.save():
                 return
-        path = self.doc.path
-        start = header.find(path) or path.with_suffix('.H' if path.suffix.isupper() else '.h')
-        name, _ = QFileDialog.getSaveFileName(self, tr('Header-Datei schreiben'), str(start), tr('C-Header (*.h *.H);;Alle Dateien (*)'))
+        path, lang = self.doc.path, header.LANGUAGES[language]
+        fit = lambda s: s.upper() if path.suffix.isupper() else s
+        start = next((p for p, k in header.find(path).items() if k == language), path.with_suffix(fit(lang.suffix)))
+        name, _ = QFileDialog.getSaveFileName(self, tr('Konstanten schreiben'), str(start),
+                                              f'{tr(lang.title)} (*{lang.suffix} *{lang.suffix.upper()});;' + tr('Alle Dateien (*)'))
         if not name:
             return
+        target = Path(name) if Path(name).suffix else Path(name).with_suffix(fit(lang.suffix))
+        if target.resolve() == path.resolve():
+            QMessageBox.critical(self, tr(APP_NAME), tr('Das ist die Resource-Datei selbst.'))
+            return
         try:
-            problems = self.doc.write_header(name)
+            problems = self.doc.write_constants(target, language)
         except OSError as e:
             QMessageBox.critical(self, tr(APP_NAME), tr('Speichern nicht möglich:\n{e}', e=e))
             return
         if problems:
             QMessageBox.warning(self, tr(APP_NAME), '\n'.join(problems[:12]))
-        self.statusBar().showMessage(tr('{name} geschrieben', name=Path(name).name), 8000)
+        self.statusBar().showMessage(tr('{name} geschrieben', name=target.name), 8000)
 
     def _delete_node(self):
         it = self.tree.currentItem()
@@ -787,7 +795,7 @@ class MainWindow(QMainWindow):
         el = self.current_element()
         self.a_save.setEnabled(self.doc is not None and (self.doc.modified or self.doc.untitled))
         self.new_menu.setEnabled(self.doc is not None)
-        self.a_header.setEnabled(self.doc is not None)
+        self.constants_menu.setEnabled(self.doc is not None)
         self.a_rename.setEnabled(bool(el and not el.gone and el.state is not None))
         self.a_copy.setEnabled(bool(el and create.can_copy(el)))
         self.a_delete.setEnabled(bool(el and not el.gone))

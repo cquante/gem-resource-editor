@@ -23,8 +23,8 @@ und Mauszeiger so, wie das AES von EmuTOS sie auf den Bildschirm bringt.
 | Menüs, Dialoge | ja | Lage, Größe, Flags, Status, Farben, Texte |
 
 Dialoge, Menüs, Alerts, Strings und Bilder lassen sich anlegen, duplizieren und löschen, ebenso die Objekte in
-Dialogen und Menüs. Auch ganz neue Dateien sind möglich. Namen lassen sich vergeben und C-Header-Dateien
-schreiben.
+Dialogen und Menüs. Auch ganz neue Dateien sind möglich. Namen lassen sich vergeben und Konstanten für C,
+Pascal, GFA-Basic und Assembler schreiben.
 
 Unterstützt werden das Atari-Format (Big-Endian), PC-GEM (Little-Endian), das große Format mit 32-Bit-Offsets und
 die Farb-Icon-Erweiterung. Namensdateien (`.HRD`, `.DEF`, `.RSD`, `.DFN`, `.RSO`) neben der RSC werden gelesen
@@ -108,16 +108,25 @@ Neunummerieren auf Wunsch ändert bestehende Nummern. Menüs sind immer der Reih
 viele Objekte betroffen sind. Beim Speichern führt er die Namen in HRD-, DEF-, RSD-, DFN- und RSO-Dateien nach (mit
 `.bak`-Kopie). RSM-Dateien passt er nicht an.
 
-### Namen und Header-Dateien
+### Namen und Konstanten
 
 F2 benennt das im Baum gewählte Element oder das in einem Dialog gewählte Objekt (rechts, „Name“). Bilder und TEDINFOs
 heißen wie das Objekt, das sie zeigt. Erlaubt sind Buchstaben, Ziffern und `_`; wie lang ein Name sein darf, hängt von der
 Namensdatei ab: 8 Zeichen in DEF, RSD und DFN, 16 in HRD, mehr in RSO. Neue und geänderte Namen kommen beim Speichern in
 die vorhandenen Namensdateien; gibt es keine (oder nur eine RSM-Datei), entsteht eine HRD-Datei.
 
-„Datei → Header-Datei schreiben …“ schreibt `#define`-Zeilen mit den Nummern von allem, was einen Namen hat. Ein vom
-Editor geschriebener Header neben der Resource wird bei jedem Speichern erneuert. Header anderer Programme bleiben
-unberührt.
+„Datei → Konstanten schreiben“ schreibt die Nummern von allem, was einen Namen hat, für
+
+| Sprache | Datei | Verwendung |
+|---|---|---|
+| C | `.h` | `#include "NAME.h"` |
+| Pascal (Pure Pascal, Free Pascal) | `.inc` | `{$I NAME.INC}` im Deklarationsteil |
+| GFA-Basic 3 | `.lst` | mit MERGE einlesen; nach dem Umnummerieren vorher den alten Block löschen |
+| Assembler (Devpac, Pure Assembler, vasm) | `.i` | `include NAME.I` |
+
+Vom Editor geschriebene Dateien neben der Resource werden bei jedem Speichern erneuert, Dateien anderer Programme bleiben
+unberührt. Namen, die eine Sprache nicht erlaubt oder nicht unterscheiden kann (Pascal und GFA-Basic achten nicht auf
+Groß- und Kleinschreibung), meldet der Editor; sie stehen dann nur als Kommentar in der Datei.
 
 ### Texte
 
@@ -157,7 +166,7 @@ Qt läuft ohne Fenster, und die Einstellungen des Editors bleiben unberührt.
 | `src/create.py` | leere Dateien, neue und kopierte Elemente |
 | `src/objtree.py` | Aufbau der Objektbäume: Anlegen, Löschen, Umordnen, Menüs |
 | `src/namefiles.py` | hält Namensdateien aktuell |
-| `src/header.py` | C-Header-Dateien |
+| `src/header.py` | Konstanten für C, Pascal, GFA-Basic und Assembler |
 | `src/texteditors.py` | Editoren für Strings, Alerts und TEDINFOs |
 | `src/views.py`, `src/theme.py` | Übersichten; Symbole, GEM-Schrift und Zeichenhilfen |
 | `src/rsc.py` | Parser für RSC- und Namensdateien |

@@ -23,7 +23,7 @@ and mouse cursors the way the AES of EmuTOS puts them on the screen.
 | Menus, dialogs | yes | position, size, flags, state, colors, texts |
 
 Dialogs, menus, alerts, strings and images can be created, duplicated and deleted, as can the objects in dialogs and
-menus. New files can be made from scratch. Names can be edited, and C header files can be written.
+menus. New files can be made from scratch. Names can be edited, and constants for C, Pascal, GFA-Basic and assembler can be written.
 
 Supported: the Atari format (big-endian), PC GEM (little-endian), the large format with 32-bit offsets and the
 color icon extension. Name files (`.HRD`, `.DEF`, `.RSD`, `.DFN`, `.RSO`) next to the RSC are
@@ -105,15 +105,25 @@ renumbering on request changes existing numbers. Menus are always numbered in or
 objects are affected. When saving, it carries the names in HRD, DEF, RSD, DFN and RSO files along (with a `.bak` copy).
 RSM files are not adapted.
 
-### Names and header files
+### Names and constants
 
 F2 names the element selected in the tree, or the object selected in a dialog (side panel, “Name”). Images and TEDINFOs
 are named after the object showing them. Letters, digits and `_` are allowed; how long a name may be depends on the name
 file: 8 characters in DEF, RSD and DFN, 16 in HRD, more in RSO. New and changed names go into the existing name files
 when saving; if there is none (or only an RSM file), an HRD file is created.
 
-“File → Write header file …” writes `#define` lines with the numbers of everything that has a name. A header written by
-the editor and lying next to the resource is renewed with every saving. Headers from other programs are left alone.
+“File → Write constants” writes the numbers of everything that has a name, for
+
+| Language | File | How to use it |
+|---|---|---|
+| C | `.h` | `#include "NAME.h"` |
+| Pascal (Pure Pascal, Free Pascal) | `.inc` | `{$I NAME.INC}` in the declaration part |
+| GFA-Basic 3 | `.lst` | read with MERGE; after renumbering, delete the old block first |
+| Assembler (Devpac, Pure Assembler, vasm) | `.i` | `include NAME.I` |
+
+Files written by the editor and lying next to the resource are renewed with every saving, files from other programs are
+left alone. Names a language does not allow, or that it cannot tell apart (Pascal and GFA-Basic ignore upper and lower
+case), are reported and only appear as comments.
 
 ### Texts
 
@@ -154,7 +164,7 @@ Qt runs without a window, and the editor's settings are left untouched.
 | `src/create.py` | empty files, new and copied elements |
 | `src/objtree.py` | structure of object trees: add, delete, move, menus |
 | `src/namefiles.py` | brings name files up to date |
-| `src/header.py` | C header files |
+| `src/header.py` | constants for C, Pascal, GFA-Basic and assembler |
 | `src/texteditors.py` | editors for strings, alerts and TEDINFOs |
 | `src/views.py`, `src/theme.py` | overviews; icons, GEM font and drawing helpers |
 | `src/rsc.py` | parser for RSC and name files |

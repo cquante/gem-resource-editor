@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Adding, deleting and renumbering objects; name files follow."""
+import re
 import struct
 import unittest
 
 import common
 import create
+import header
 import namefiles
 import objtree
 import rsc
@@ -309,7 +311,7 @@ class Naming(unittest.TestCase):
         doc.rename(dialog, 'HAUPT2')
         doc.save()
         self.assertEqual(target.read_text(), '/* foreign */')            # not ours
-        problems = doc.write_header(target)
+        problems = doc.write_constants(target, 'c')
         self.assertEqual(target.with_name(target.name + '.bak').read_text(), '/* foreign */')
         self.assertEqual(len(problems), 3)
         defined = lambda: dict(line.split()[1:3] for line in target.read_text().splitlines() if line.startswith('#define'))
@@ -319,13 +321,52 @@ class Naming(unittest.TestCase):
         doc.save()                                               # carried along now
         self.assertEqual(defined(), {'HAUPT2': '0', 'NEU': '2', 'LEISTE': '1', 'WARNUNG': '0', 'BILD': '0'})
 
+    def test_other_languages(self):
+        doc = document()
+        self.name_all(doc)
+        dialog = doc.of_kind('dialog')[0]
+        doc.edit(dialog, dialog.state.with_obj(4, name='Neu').with_obj(5, name='BEGIN').with_obj(6, name='Print')
+                 .with_obj(7, name='D0').with_obj(8, name='_x'))
+        doc.save()
+        files = {}
+        for key, lang in header.LANGUAGES.items():
+            files[key] = doc.path.with_suffix(lang.suffix)
+            doc.write_constants(files[key], key)
+        self.assertEqual(header.find(doc.path), {p: k for k, p in files.items()})
+        lines = lambda key: files[key].read_bytes().decode('ascii').split('\r\n')
+        found = lambda key, pattern: {m[1]: int(m[2]) for line in lines(key) if (m := re.match(pattern, line))}
+        rest = {'HAUPT': 0, 'GRUSS': 1, 'NEU': 3, 'LEISTE': 1, 'WARNUNG': 0, 'BILD': 0, 'Print': 6}
+        pascal = found('pascal', r'  (\w+) += +(\d+);  \(\*[^*]*\*\)$')
+        self.assertEqual(pascal, rest | {'D0': 7, '_x': 8})              # Neu and NEU are the same there
+        self.assertEqual(lines('pascal').count('CONST'), 1)
+        gfa = found('gfa', r'LET (\w+)&=(\d+) ! [^!]*$')
+        self.assertEqual(gfa, {k.lower(): v for k, v in rest.items()} | {'begin': 5, 'd0': 7})
+        self.assertTrue(all(line[:1] == "'" or line.startswith('LET ') for line in lines('gfa')[:-1]))
+        asm = found('asm', r'(\w+) +equ (\d+) +; [^;]*$')
+        self.assertEqual(asm, rest | {'Neu': 4, 'BEGIN': 5, '_x': 8})
+        doc.edit(dialog, objtree.delete(dialog.state, 1))
+        doc.save()                                               # all of them follow
+        self.assertEqual(found('gfa', r'LET (\w+)&=(\d+)')['begin'], 4)
+        self.assertEqual(found('asm', r'(\w+) +equ (\d+)')['BEGIN'], 4)
+        self.assertEqual(found('pascal', r'  (\w+) += +(\d+);')['Print'], 5)
+        self.assertEqual(found('c', r'#define (\w+) +(\d+)')['BEGIN'], 4)
+
+    def test_no_names_no_block(self):
+        self.assertNotIn('CONST', document().constants('pascal')[0])
+
+    def test_header_of_version_0_6(self):
+        doc = document()
+        p = doc.path.with_suffix('.h')
+        p.write_text('/*\n * Resource indices of test.rsc\n * Created by GEM-RSC-Editor; changes are overwritten\n */\n')
+        self.assertEqual(header.find(doc.path), {p: 'c'})
+
     def test_save_as_takes_the_names_along(self):
         doc = document()
         doc.path.with_suffix('.rso').write_bytes(name_files()['rso'])
         doc = Document(doc.path)
         target = common.write(b'').with_name('ä neu.rsc')
         doc.save(target)
-        doc.write_header(target.with_suffix('.h'))
+        doc.write_constants(target.with_suffix('.h'), 'c')
         self.assertEqual(Document(target).trees[0].name, 'DIALOG')
 
 

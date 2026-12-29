@@ -1,38 +1,89 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Christian Quante
 """
-C header file with the numbers of all named elements and objects.
+Files with the numbers of all named elements and objects as constants for C, Pascal, GFA-Basic
+and assembler.
 
-A header written by this program carries a mark and is renewed whenever the resource is saved.
-Headers from elsewhere are never touched on their own.
+A file written by this program carries a mark that also tells the language, and is renewed
+whenever the resource is saved. Files from elsewhere are never touched on their own.
 """
 
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 import rsc
-from i18n import tr
+from i18n import N_, tr
 
 MARK = 'Created by GEM-RSC-Editor'
-KEYWORDS = frozenset('''auto break case char const continue default do double else enum extern float for goto if inline int
-long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while'''.split())
 NAME = r'[A-Za-z_][A-Za-z0-9_]*'
 KINDS = {rsc.DEF_MENU: 'menu', rsc.DEF_DIALOG: 'form/dialog', rsc.DEF_ALERT: 'alert', rsc.DEF_STRING: 'free string',
          rsc.DEF_IMAGE: 'free image'}
 
 
-def usable(name: str) -> bool:
-    return re.fullmatch(NAME, name) is not None and name not in KEYWORDS
+@dataclass(frozen=True)
+class Language:
+    title: str                         # shown to the user
+    suffix: str
+    define: str                        # one constant: name, value, note
+    comment: str                       # a line of its own
+    reserved: frozenset[str]           # not possible as a name
+    ignore_case: bool = False
+    name: str = NAME
+    before: str = ''                   # line before the first constant
+    lower: bool = False                # write names in lower case
+    end: str = ''                      # last comment
+
+    def usable(self, name: str) -> bool:
+        return re.fullmatch(self.name, name) is not None and (
+            name.lower() if self.ignore_case else name) not in self.reserved
 
 
-def generate(names: dict, types: dict[tuple[int, int], int], title: str) -> tuple[str, list[str]]:
+LANGUAGES = {
+    'c': Language(N_('C-Header'), '.h', '#define {name:<24} {value:>3}  /* {note} */', '/* {text} */', frozenset('''
+        auto break case char const continue default do double else enum extern float for goto if inline int long
+        register restrict return short signed sizeof static struct switch typedef union unsigned void volatile
+        while'''.split())),
+    # Pure Pascal and Free Pascal, included with {$I NAME.INC}; the words of both, as either may read the file
+    'pascal': Language(N_('Pascal'), '.inc', '  {name:<24} = {value:>3};  (* {note} *)', '(* {text} *)', frozenset('''
+        absolute and array as asm begin case class const constructor destructor dispinterface div do downto else end
+        except exports external file finalization finally for forward function goto if implementation in inherited
+        initialization inline interface is label library mod nil not object of on operator or out packed procedure
+        program property raise record repeat resourcestring self set shl shr string then threadvar to try type unit
+        until uses var while with xor'''.split()), ignore_case=True, before='CONST'),
+    # To be read with MERGE. LET allows the names of commands; operators and functions remain impossible,
+    # because an expression could not tell them from the variable.
+    'gfa': Language(N_('GFA-Basic'), '.lst', 'LET {name}&={value} ! {note}', "' {text}", frozenset('''
+        and or xor not imp eqv div mod true false pi abs add asc atn bin btst byte card char chr cos crscol crslin
+        cvd cvf cvi cvl cvs date deg dfree dir dpeek eof err even exist exp fix form frac fre frms hex inkey inp
+        input instr int left len loc lof log lower lpeek max mid min mki mkl mks mousek mousex mousey mul odd oct
+        peek point pos pred rad ran rand random right rinstr rnd round scrp shl shr sgn sin space spc sqr str
+        string succ sub swap tab tan time timer trim trunc upper val varptr word'''.split()),
+        ignore_case=True, name=r'[A-Za-z][A-Za-z0-9_]*', lower=True, end='End of resource constants'),
+    # Devpac, Pure Assembler, vasm (mot syntax)
+    'asm': Language(N_('Assembler'), '.i', '{name:<24} equ {value:<3} ; {note}', '; {text}', frozenset(
+        [f'{r}{n}' for r in 'ad' for n in range(8)] + [f'fp{n}' for n in range(8)] + 'sp ssp usp pc sr ccr'.split()
+        + [f'{r}{n}'.upper() for r in 'ad' for n in range(8)] + [f'FP{n}' for n in range(8)]
+        + 'SP SSP USP PC SR CCR'.split())),
+}
+
+
+def _plain(text: str) -> str:
+    """Names come from files; only what is safe inside every kind of comment may get there."""
+    return re.sub(r'[^A-Za-z0-9_ .+-]', '?', text)
+
+
+def generate(names: dict, types: dict[tuple[int, int], int], title: str, language: str = 'c') -> tuple[str, list[str]]:
     """
     names: see namefiles.Names; types: object type by tree and object. Returns the text and
     complaints; what cannot be defined is left in the text as a comment.
     """
-    lines = ['/*', f' * Resource indices of {title}', f' * {MARK}; changes are overwritten when the resource is saved', ' */']
+    lang = LANGUAGES[language]
+    comment = lambda text: lang.comment.format(text=text)
+    lines = [comment(f'Resource indices of {_plain(title)}'), comment(f'{MARK} ({language})'),
+             comment('Changes are overwritten when the resource is saved')]
     problems: list[str] = []
     seen: dict[str, int] = {}
     order = {'tree': 0, 'object': 0, 'string': 1, 'image': 2}
@@ -42,37 +93,45 @@ def generate(names: dict, types: dict[tuple[int, int], int], title: str) -> tupl
         value = obj if table == 'object' else index
         if table == 'object':
             tree = names.get(('tree', index, 0), ('', 0))[0]
-            note = f'{rsc.OBJ_TYPES.get(types.get((index, obj)), "object").removeprefix("G_")} in tree {tree if usable(tree) else index}'
+            note = f'{rsc.OBJ_TYPES.get(types.get((index, obj)), "object").removeprefix("G_")} in tree {_plain(tree) or index}'
         else:
             note = KINDS.get(kind, 'tree')
         here = (order[table], index if order[table] == 0 else 0)
         if here != section:
-            lines.append('')
+            lines.append(comment('').rstrip() if language == 'gfa' else '')
             section = here
-        # names come from files, too; only what is safe inside a comment may get there
-        shown = name if re.fullmatch(NAME, name) else re.sub(r'[^A-Za-z0-9_ .-]', '?', name)
-        if not usable(name):
-            problems.append(tr('Header: „{name}“ ist in C kein zulässiger Name', name=name))
-            lines.append(f'/* not a valid name: {shown} {value}, {note} */')
-        elif seen.get(name, value) != value:
-            problems.append(tr('Header: „{name}“ ist mehrfach mit verschiedenen Nummern vergeben', name=name))
-            lines.append(f'/* already defined: {shown} {value}, {note} */')
-        elif name in seen:
-            lines.append(f'/* same as above: {shown} {value}, {note} */')
+        key = name.lower() if lang.ignore_case else name
+        if not lang.usable(name):
+            problems.append(tr('{language}: „{name}“ ist dort kein zulässiger Name', language=tr(lang.title), name=name))
+            lines.append(comment(f'not a valid name: {_plain(name)} {value}, {note}'))
+        elif seen.get(key, value) != value:
+            problems.append(tr('{language}: „{name}“ ist mehrfach mit verschiedenen Nummern vergeben',
+                               language=tr(lang.title), name=name))
+            lines.append(comment(f'already defined: {name} {value}, {note}'))
+        elif key in seen:
+            lines.append(comment(f'same as above: {name} {value}, {note}'))
         else:
-            seen[name] = value
-            lines.append(f'#define {name:<24} {value:>3}  /* {note} */')
+            if lang.before and not seen:
+                lines.append(lang.before)
+            seen[key] = value
+            lines.append(lang.define.format(name=key if lang.lower else name, value=value, note=note))
+    if lang.end:
+        lines.append(comment(lang.end))
     return '\r\n'.join(lines + ['']), problems
 
 
-def find(rsc_path: Path) -> Path | None:
-    """The header next to the resource, if this program wrote it."""
+def find(rsc_path: Path) -> dict[Path, str]:
+    """The files next to the resource written by this program, with their languages."""
+    out = {}
     try:
         for p in sorted(rsc_path.parent.iterdir()):
-            if p.stem.lower() == rsc_path.stem.lower() and p.suffix.lower() == '.h' and p.is_file():
+            if p.stem.lower() == rsc_path.stem.lower() and p.suffix and p != rsc_path and p.is_file():
                 with p.open('rb') as f:
-                    if MARK.encode() in f.read(400):
-                        return p
+                    m = re.search(re.escape(MARK).encode() + rb'(?: \((\w+)\))?', f.read(400))
+                if m:
+                    language = (m[1] or b'c').decode()         # version 0.6 only wrote C and did not say so
+                    if language in LANGUAGES:
+                        out[p] = language
     except OSError:
         pass
-    return None
+    return out
