@@ -26,6 +26,7 @@ class Gui(unittest.TestCase):
         self.w = editor.MainWindow()
         self.w.resize(1300, 850)
         self.w.show()
+        self.w.set_screen('vga16')                                      # remembered from the test before
         self.w.load(common.sample())
         app.processEvents()
 
@@ -347,6 +348,157 @@ class Gui(unittest.TestCase):
         self.assertEqual(ed.objects()[button.obj].text, b'Nochmal')
         for key in editor.objdraw.SCREEN_MODES:
             self.w.set_screen(key)
+
+    def test_several_objects(self):
+        self.w.open_key(('dialog', 0))
+        app.processEvents()
+        ed = self.w.tabs.currentWidget()
+        c, el, ctrl = ed.canvas, ed.element, Qt.KeyboardModifier.ControlModifier
+        center = lambda n: c.to_view(c.rects[ed.objects()[n].index]).center()
+        place = lambda n: ed.geometry_of(n)[:2]
+        before = el.state
+        QTest.mouseClick(c, LEFT, pos=center(1))
+        QTest.mouseClick(c, LEFT, ctrl, center(3))
+        QTest.mouseClick(c, LEFT, ctrl, center(8))
+        self.assertEqual((ed.current, sorted(ed.selection())), (8, [1, 3, 8]))
+        self.assertEqual({n for n, it in ed.nodes.items() if it.isSelected()}, {1, 3, 8})
+        self.assertEqual((c.handles(), ed.a_up.isEnabled(), ed.name.isEnabled()), ([], False, False))
+        self.assertEqual(ed.flag_boxes[1].checkState(), Qt.CheckState.PartiallyChecked)     # only the button
+        self.assertEqual(el.state, before)                              # showing it changes nothing
+        ed.flag_boxes[1].click()
+        self.assertTrue(all(el.state.get(n).flags & 1 for n in (1, 3, 8)))
+        ed.flag_boxes[1].click()
+        self.assertFalse(any(el.state.get(n).flags & 1 for n in (1, 3, 8)))
+        self.w.undo()
+        self.w.undo()
+        self.assertEqual((el.state, sorted(ed.selection())), (before, [1, 3, 8]))
+        old = {n: place(n) for n in range(1, 9)}                        # dragging one takes all along
+        self.window_drag(c, center(3), center(3) + QPoint(17, 16))
+        self.assertEqual({n for n in old if place(n) != old[n]}, {1, 3, 8})
+        self.assertTrue(all(place(n) == (old[n][0] + 16, old[n][1] + 16) for n in (1, 3, 8)))
+        self.assertEqual((ed.current, len(ed.selection())), (3, 3))
+        self.w.undo()
+        QTest.keyClick(c, Qt.Key.Key_Up)
+        QTest.keyClick(c, Qt.Key.Key_Up)
+        self.assertEqual([place(n) for n in (1, 3, 8)], [(old[n][0], old[n][1] - 32) for n in (1, 3, 8)])
+        self.w.undo()
+        self.assertEqual(el.state, before)
+        ed._move(-5000, 0)                                              # keeps the arrangement at the limit
+        self.assertEqual({old[n][0] - place(n)[0] for n in (1, 3, 8)}, {old[1][0] + 127})
+        self.w.undo()
+        QTest.mouseClick(c, LEFT, ctrl, center(1))
+        self.assertEqual(sorted(ed.selection()), [3, 8])
+        QTest.mouseClick(c, LEFT, pos=center(8))
+        self.assertEqual(ed.selection(), [8])
+        QTest.mouseClick(c, LEFT, ctrl, c.frame().topLeft() - QPoint(40, 20))
+        self.assertEqual(ed.selection(), [8])                           # never together with the root
+        ed.canvas.setFocus()
+        QTest.keyClick(c, Qt.Key.Key_A, ctrl)
+        self.assertEqual(sorted(ed.selection()), list(range(1, 9)))
+        QTest.keyClick(c, Qt.Key.Key_Escape)
+        self.assertEqual(ed.selection(), [8])
+
+    def test_rubber_band_and_outline(self):
+        self.w.open_key(('dialog', 0))
+        app.processEvents()
+        ed = self.w.tabs.currentWidget()
+        c, state = ed.canvas, ed.state
+        rect = lambda n: c.to_view(c.rects[ed.objects()[n].index])
+        both = rect(1).united(rect(2)).adjusted(-5, -5, 5, 5)
+        self.window_drag(c, both.topLeft(), both.bottomRight())         # starts on the root
+        self.assertEqual(sorted(ed.selection()), [1, 2])
+        self.assertIsNone(c.band)
+        QTest.mousePress(c, LEFT, Qt.KeyboardModifier.ShiftModifier, rect(3).topLeft() - QPoint(4, 4))
+        QTest.mouseMove(c, rect(3).center())
+        self.assertIsNotNone(c.band)
+        QTest.mouseMove(c, rect(3).bottomRight() + QPoint(4, 4))
+        QTest.mouseRelease(c, LEFT, Qt.KeyboardModifier.ShiftModifier, rect(3).bottomRight() + QPoint(4, 4))
+        self.assertEqual(sorted(ed.selection()), [1, 2, 3])
+        self.assertEqual(ed.state, state)
+        view, at = ed.outline.viewport(), lambda n: ed.outline.visualItemRect(ed.nodes[n]).center()
+        QTest.mouseClick(view, LEFT, pos=at(1))
+        self.assertEqual(ed.selection(), [1])
+        QTest.mouseClick(view, LEFT, Qt.KeyboardModifier.ShiftModifier, at(4))
+        self.assertEqual((ed.current, sorted(ed.selection())), (4, [1, 2, 3, 4]))
+        QTest.mouseClick(view, LEFT, Qt.KeyboardModifier.ControlModifier, at(2))
+        self.assertEqual((ed.current, sorted(ed.selection())), (4, [1, 3, 4]))
+        QTest.mouseClick(view, LEFT, Qt.KeyboardModifier.ControlModifier, at(0))
+        self.assertEqual(sorted(ed.selection()), [1, 3, 4])
+        self.assertFalse(ed.nodes[0].isSelected())
+        QTest.keyClick(ed.outline, Qt.Key.Key_Down)
+        self.assertEqual(len(ed.selection()), 1)
+
+    def test_align(self):
+        self.w.open_key(('dialog', 0))
+        app.processEvents()
+        ed = self.w.tabs.currentWidget()
+        before, g = ed.state, ed.geometry_of
+        edge = {'left': lambda r: r[0], 'right': lambda r: r[0] + r[2], 'top': lambda r: r[1], 'bottom': lambda r: r[1] + r[3],
+                'width': lambda r: r[2], 'height': lambda r: r[3]}
+        for how, value in edge.items():
+            ed.select_several([1, 3, 8], 3)
+            ref, others = g(3), [g(n) for n in (2, 4, 5)]
+            ed.align_actions[how].trigger()
+            self.assertEqual({value(g(n)) for n in (1, 3, 8)}, {value(ref)}, how)
+            self.assertEqual((g(3), [g(n) for n in (2, 4, 5)]), (ref, others))
+            self.w.undo()
+            self.assertEqual(ed.state, before)
+        ed.step_box.setCurrentIndex(2)
+        ed.align('center')
+        self.assertTrue(all(abs(2 * g(n)[0] + g(n)[2] - 2 * g(3)[0] - g(3)[2]) <= 1 for n in (1, 8)))
+        self.w.undo()
+        ed.step_box.setCurrentIndex(0)
+        ed.align('middle')
+        self.assertTrue(all(g(n)[1] % 16 == 0 for n in (1, 3, 8)))      # stays on characters
+        self.w.undo()
+        ed.align('vspace')
+        self.assertEqual([g(n)[1] // 16 for n in (1, 3, 8)], [1, 6, 10])     # 7½ rows are free, half goes up or down
+        self.w.undo()
+        ed.select_several([1, 3])
+        self.assertFalse(ed.align_actions['vspace'].isEnabled())
+        ed.select(1)
+        self.assertFalse(ed.align_button.isEnabled())
+        ed.add(objecteditor.new_object(20, self.w.doc))                 # in different boxes: aligned on the screen
+        ed.move_to(3, ed.current, 0)
+        box = ed.state.parent(3)
+        ed.select_several([3, 8], 8)
+        ed.align('left')
+        self.assertEqual(ed._origin(3)[0], ed._origin(8)[0])
+        ed.select_several([box, 3, 8], 3)                               # 3 belongs to the box and moves with it
+        inside = g(3)
+        ed.align('top')
+        self.assertEqual((ed._origin(8)[1], g(3)), (ed._origin(box)[1], inside))
+
+    def test_structure_of_several(self):
+        self.w.open_key(('dialog', 0))
+        app.processEvents()
+        ed, doc = self.w.tabs.currentWidget(), self.w.doc
+        before, teds = ed.state, len(doc.of_kind('ted'))
+        ed.select_several([1, 2, 3], 2)
+        ed.duplicate()
+        self.assertEqual((ed.current, sorted(ed.selection())), (10, [9, 10, 11]))
+        self.assertEqual(ed.state.get(0).children, (1, 9, 2, 10, 3, 11, 4, 5, 6, 7, 8))
+        self.assertEqual([ed.state.get(n + 8).y - before.get(n).y for n in (1, 2, 3)], [5, 5, 5])
+        self.assertEqual(len(doc.of_kind('ted')), teds + 2)
+        ed.move_to(9, 0, 0)                                              # all three to the front
+        self.assertEqual(ed.state.get(0).children, (9, 10, 11, 1, 2, 3, 4, 5, 6, 7, 8))
+        ed.outline.drop(ed.nodes[10], ed.nodes[2], 1)
+        self.assertEqual(ed.state.get(0).children, (1, 2, 9, 10, 11, 3, 4, 5, 6, 7, 8))
+        ed.move_to(9, 10, 0)                                             # not into itself
+        ed.select_several([1, 10, 3], 3)
+        ed.delete()
+        self.assertEqual((ed.current, len(ed.state.objects)), (0, len(before.objects)))
+        self.assertEqual([o.type for o in ed.state.objects[1:]], [before.get(n).type for n in (2, 4, 5, 6, 7, 8, 1, 3)])
+        state = ed.state
+        self.assertTrue(self.w.save())
+        self.assertEqual(common.plain(Document(doc.path).of_kind('dialog')[0].state), common.plain(state))
+        for _ in range(4):
+            self.w.undo()
+        self.assertEqual(ed.state, before)
+        self.w.open_key(('menu', 1))
+        ed = self.w.tabs.currentWidget()
+        ed.select_several(list(ed.state.get(ed.menu().boxes[1]).children))
+        self.assertEqual([a.isEnabled() for a in ed.actions_], [False] * 4)
 
     def test_add_and_delete_objects(self):
         self.w.open_key(('dialog', 0))

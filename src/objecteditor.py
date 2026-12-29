@@ -4,7 +4,7 @@
 Editor for object trees (dialogs and menus) as a tab in the main window.
 
 The tree is drawn as by the AES; objects are selected, moved and resized with the mouse or the
-arrow keys, everything else is set in the side panel. As in the other editors the state belongs
+arrow keys, several of them aligned with the one clicked last, everything else is set in the side panel. As in the other editors the state belongs
 to the node: every step goes straight to the element via Document.edit().
 """
 
@@ -12,8 +12,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from PyQt6.QtCore import QPoint, QRect, Qt, pyqtSignal
-from PyQt6.QtGui import QAction, QColor, QKeySequence, QPainter, QPen
+from PyQt6.QtCore import QItemSelectionModel, QModelIndex, QPoint, QRect, Qt, pyqtSignal
+from PyQt6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPen
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
                              QMenu, QPushButton, QScrollArea, QSpinBox, QSplitter, QToolButton, QTreeWidget,
                              QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetAction)
@@ -43,6 +43,14 @@ NEW_TYPES = ((28, N_('Text (G_STRING)')), (26, N_('Knopf (G_BUTTON)')), (29, N_(
              (21, N_('Formatierter Text (G_TEXT)')), (22, N_('Text im Kasten (G_BOXTEXT)')), None,
              (20, N_('Kasten (G_BOX)')), (25, N_('Unsichtbarer Kasten (G_IBOX)')), (27, N_('Kasten mit Zeichen (G_BOXCHAR)')))
 IMAGE_OBJECTS = (('image', 23, N_('Bild (G_IMAGE)')), ('icon', 31, N_('Icon (G_ICON)')), ('cicon', 33, N_('Farb-Icon (G_CICON)')))
+
+ALIGN = (('left', 'align-horizontal-left', N_('Linke Kanten')), ('center', 'align-horizontal-center', N_('Waagerecht mittig')),
+         ('right', 'align-horizontal-right', N_('Rechte Kanten')), None,
+         ('top', 'align-vertical-top', N_('Obere Kanten')), ('middle', 'align-vertical-center', N_('Senkrecht mittig')),
+         ('bottom', 'align-vertical-bottom', N_('Untere Kanten')), None,
+         ('width', '', N_('Gleiche Breite')), ('height', '', N_('Gleiche Höhe')), None,
+         ('hspace', 'distribute-horizontal', N_('Waagerecht gleichmäßig verteilen')),
+         ('vspace', 'distribute-vertical', N_('Senkrecht gleichmäßig verteilen')))
 
 Geometry = tuple[int, int, int, int]
 
@@ -86,6 +94,45 @@ def encode_width(px: int, cell: int, screen: int) -> int:
     return v
 
 
+def arranged(rects: dict[int, Geometry], ref: int, how: str) -> dict[int, tuple[float, float]]:
+    """New positions on the screen: aligned with `ref`, or with equal gaps between the outermost objects."""
+    if how in ('hspace', 'vspace'):
+        i = int(how == 'vspace')
+        row = sorted(rects, key=lambda n: (rects[n][i], rects[n][i] + rects[n][i + 2]))
+        first, last = rects[row[0]], rects[row[-1]]
+        at = first[i] + first[i + 2]
+        gap = (last[i] - at - sum(rects[n][i + 2] for n in row[1:-1])) / (len(row) - 1)
+        out = {}
+        for n in row[1:-1]:
+            pos = list(rects[n][:2])
+            pos[i] = at + gap
+            at = pos[i] + rects[n][i + 2]
+            out[n] = tuple(pos)
+        return out
+    share = {'left': (0, None), 'center': (.5, None), 'right': (1, None),
+             'top': (None, 0), 'middle': (None, .5), 'bottom': (None, 1)}[how]
+    r = rects[ref]
+    return {n: tuple(o[i] if f is None else r[i] + (r[i + 2] - o[i + 2]) * f for i, f in enumerate(share))
+            for n, o in rects.items() if n != ref}
+
+
+class BitBox(QCheckBox):
+    """Can show that the selected objects differ, but a click always means on or off."""
+
+    changed = pyqtSignal(bool)
+
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.stateChanged.connect(lambda _: self.checkState() != Qt.CheckState.PartiallyChecked and self.changed.emit(self.isChecked()))
+
+    def nextCheckState(self):
+        self.setChecked(self.checkState() != Qt.CheckState.Checked)
+
+    def show_values(self, values: set[bool]):
+        self.setCheckState(Qt.CheckState.PartiallyChecked if len(values) > 1
+                           else Qt.CheckState.Checked if True in values else Qt.CheckState.Unchecked)
+
+
 def check_tree(state: TreeState, tree: rsc.Tree, kind: str, mode) -> list[str]:
     """Oddities that make a dialog behave unexpectedly in the AES."""
     out = []
@@ -118,6 +165,9 @@ class ObjectCanvas(RenderedView):
     """The drawn tree with selection frame and handles."""
 
     picked = pyqtSignal(object)                      # object number or None
+    toggled = pyqtSignal(object)                     # click with Ctrl or Shift
+    raised = pyqtSignal(object)                      # one of several selected objects was grabbed
+    banded = pyqtSignal(list, bool)                  # rubber band: numbers, add to the selection?
     activated = pyqtSignal(object)                   # double click
     dragged = pyqtSignal(object, int, int, bool)     # handle (hx, hy) or None, distance in pixels, finished?
     nudged = pyqtSignal(int, int, bool)              # arrow keys: direction, resize?
@@ -127,11 +177,15 @@ class ObjectCanvas(RenderedView):
         super().__init__()
         self.rects: dict[int, Geometry] = {}         # number in the file -> rectangle in the drawing
         self.current: int | None = None
-        self.ghost: QRect | None = None              # preview while dragging
+        self.others: list[int] = []                  # selected as well
+        self.ghosts: list[QRect] = []                # preview while dragging
+        self.band: QRect | None = None
         self.fixed = False                           # the selected object cannot be moved (root)
         self._press: QPoint | None = None
         self._handle: tuple[int, int] | None = None
         self._moving = False
+        self._banding = self._extend = False
+        self._click: int | None = None               # what a click without dragging means in the end
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def show_screen(self, scr: objdraw.Screen, pal, zoom: int):
@@ -148,7 +202,7 @@ class ObjectCanvas(RenderedView):
 
     def handles(self) -> list[tuple[tuple[int, int], QRect]]:
         f = self.frame()
-        if f is None:
+        if f is None or self.others:
             return []
         out = []
         for hx, hy in ((1, 1), (1, 0), (0, 1), (-1, -1), (1, -1), (-1, 1), (-1, 0), (0, -1)):
@@ -161,20 +215,31 @@ class ObjectCanvas(RenderedView):
 
     def paintEvent(self, event):
         super().paintEvent(event)
-        f = self.ghost or self.frame()
-        if f is None:
-            return
         p = QPainter(self)
         color = self.palette().highlight().color()
-        p.setPen(QPen(QColor('white'), 3))
-        p.drawRect(f)
-        p.setPen(QPen(color, 1 if self.ghost is None else 2))
-        p.drawRect(f)
-        if self.ghost is None:
+
+        def outline(r: QRect, width: int, style=Qt.PenStyle.SolidLine):
+            p.setPen(QPen(QColor('white'), width + 2))
+            p.drawRect(r)
+            p.setPen(QPen(color, width, style))
+            p.drawRect(r)
+
+        if self.ghosts:
+            for g in self.ghosts:
+                outline(g, 2)
+            return
+        for n in self.others:
+            if n in self.rects:
+                outline(self.to_view(self.rects[n]), 1)
+        f = self.frame()
+        if f is not None:
+            outline(f, 2 if self.others else 1)              # the others are aligned with the bold one
             for _, h in self.handles():
                 p.fillRect(h, QColor('white'))
                 p.setPen(color)
                 p.drawRect(h)
+        if self.band is not None:
+            outline(self.band, 1, Qt.PenStyle.DashLine)
 
     def handle_at(self, pos: QPoint) -> tuple[int, int] | None:
         f = self.frame()
@@ -190,14 +255,25 @@ class ObjectCanvas(RenderedView):
         if event.button() != Qt.MouseButton.LeftButton:
             return
         pos = event.position().toPoint()
-        self._handle = self.handle_at(pos)
+        self._extend = bool(event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier))
+        self._handle = None if self._extend else self.handle_at(pos)
+        self._banding, self._click = self._extend, None
         if self._handle is None:
             at = self._at(event)
             key = self.r.hit(*at) if at and self.r and self.r.hit else None
-            self.picked.emit(key)
-            if key is None:
-                return
+            if self._extend:
+                self._click = key
+            elif key in self.others or self.others and key == self.current:
+                self._click = key
+                self.raised.emit(key)
+            else:
+                self.picked.emit(key)
+                self._banding = key is None or self.fixed
         self._press, self._moving = pos, False
+
+    def _cancel(self):
+        self._press, self._moving, self.ghosts, self.band = None, False, [], None
+        self.update()
 
     def _distance(self, pos: QPoint) -> tuple[int, int]:
         d = pos - self._press
@@ -207,7 +283,10 @@ class ObjectCanvas(RenderedView):
         pos = event.position().toPoint()
         if self._press is not None:
             self._moving = self._moving or (pos - self._press).manhattanLength() >= 4
-            if self._moving and not (self.fixed and self._handle is None):
+            if self._moving and self._banding:
+                self.band = QRect(self._press, pos).normalized()
+                self.update()
+            elif self._moving and not (self.fixed and self._handle is None):
                 self.dragged.emit(self._handle, *self._distance(pos), False)
             return
         super().mouseMoveEvent(event)
@@ -220,16 +299,21 @@ class ObjectCanvas(RenderedView):
     def mouseReleaseEvent(self, event):
         if event.button() != Qt.MouseButton.LeftButton or self._press is None:
             return
-        distance, handle, moving = self._distance(event.position().toPoint()), self._handle, self._moving
-        self._press, self._moving, self.ghost = None, False, None
-        if moving and not (self.fixed and handle is None):
-            self.dragged.emit(handle, *distance, True)
-        self.update()
+        distance, handle, moving, band = self._distance(event.position().toPoint()), self._handle, self._moving, self.band
+        self._cancel()
+        if moving and self._banding:
+            if band is not None:
+                self.banded.emit([n for n, r in self.rects.items() if band.contains(self.to_view(r))], self._extend)
+        elif moving:
+            if not (self.fixed and handle is None):
+                self.dragged.emit(handle, *distance, True)
+        elif self._click is not None:
+            (self.toggled if self._extend else self.picked).emit(self._click)
 
     def mouseDoubleClickEvent(self, event):
         at = self._at(event)
         key = self.r.hit(*at) if at and self.r and self.r.hit else None
-        if key is not None:
+        if key is not None and not event.modifiers():
             self.activated.emit(key)
 
     def keyPressEvent(self, event):
@@ -240,8 +324,7 @@ class ObjectCanvas(RenderedView):
                 self.nudged.emit(*moves[event.key()], resize)
         elif event.key() == Qt.Key.Key_Escape:
             if self._press is not None:
-                self._press, self._moving, self.ghost = None, False, None
-                self.update()
+                self._cancel()
             else:
                 self.parent_wanted.emit()
         else:
@@ -256,6 +339,7 @@ class Outline(QTreeWidget):
     def __init__(self):
         super().__init__()
         self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
 
     def dropEvent(self, event):
         """Only report the wish; the outline follows the state of the element."""
@@ -317,10 +401,13 @@ class ObjectEditor(QWidget):
         self.canvas = ObjectCanvas()
         self.canvas.status.connect(self.status)
         self.canvas.picked.connect(lambda key: self.select(self._number(key)))
+        self.canvas.toggled.connect(lambda key: self.toggle(self._number(key)))
+        self.canvas.raised.connect(lambda key: self.select_several(self.selection(), self._number(key)))
+        self.canvas.banded.connect(self._banded)
         self.canvas.activated.connect(lambda key: self.activate(self._number(key)))
         self.canvas.dragged.connect(self._dragged)
         self.canvas.nudged.connect(self._nudged)
-        self.canvas.parent_wanted.connect(self.select_parent)
+        self.canvas.parent_wanted.connect(lambda: self.select(self.current) if self._others else self.select_parent())
         area = QScrollArea()
         area.setWidget(self.canvas)
         area.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -333,13 +420,13 @@ class ObjectEditor(QWidget):
         self.outline.setAlternatingRowColors(True)
         self.outline.setFrameShape(QFrame.Shape.NoFrame)
         self.outline.setExpandsOnDoubleClick(False)
-        self.outline.currentItemChanged.connect(lambda it, _: it and not self._loading and self.select(it.data(0, KEY)))
+        self.outline.itemSelectionChanged.connect(self._outline_selected)
         self.outline.itemDoubleClicked.connect(lambda it: self.activate(it.data(0, KEY)))
         for w in (self.canvas, self.outline):
             w.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             w.customContextMenuRequested.connect(lambda pos, w=w: self._context_menu(w, pos))
         split = QSplitter(Qt.Orientation.Vertical)
-        split.addActions(self.actions_)                        # shortcuts work here, not in the text fields beside it
+        split.addActions([*self.actions_, self.a_all])                        # shortcuts work here, not in the text fields beside it
         split.addWidget(area)
         split.addWidget(self.outline)
         split.setSizes([520, 260])
@@ -354,6 +441,7 @@ class ObjectEditor(QWidget):
         self.parents: dict[int, int] = {}
         self._shown: tuple | None = None             # structure the outline was built for
         self._source: Source | None = None           # identity of the selected object while numbers change
+        self._others: list[Source] = []              # selected as well; never together with the root
         self.panels = {'props': self._build_panel()}
         self.current = 0 if self.state.get(0) else None
         self.reload()
@@ -362,13 +450,14 @@ class ObjectEditor(QWidget):
 
     def _build_actions(self, bar):
         def action(icon: str, text: str, key, slot) -> QAction:
-            a = QAction(theme.icon(icon), text, self)
+            a = QAction(theme.icon(icon) if icon else QIcon(), text, self)
             if key:
                 a.setShortcut(QKeySequence(key))
                 a.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
                 a.setToolTip(f'{text} ({a.shortcut().toString(QKeySequence.SequenceFormat.NativeText)})')
             a.triggered.connect(lambda: slot())
-            self.icons.append((a, icon))
+            if icon:
+                self.icons.append((a, icon))
             return a
 
         self.icons: list[tuple[QAction, str]] = []
@@ -379,6 +468,16 @@ class ObjectEditor(QWidget):
         self.a_up = action('go-up', tr('Weiter nach vorn in der Reihenfolge'), 'Ctrl+Up', lambda: self.shift(-1))
         self.a_down = action('go-down', tr('Weiter nach hinten in der Reihenfolge'), 'Ctrl+Down', lambda: self.shift(1))
         self.actions_ = [self.a_copy, self.a_delete, self.a_up, self.a_down]
+        self.a_all = action('edit-select', tr('Alles in diesem Kasten auswählen'), 'Ctrl+A', self.select_siblings)
+        self.align_menu = QMenu(tr('Ausrichten'), self)
+        self.align_actions: dict[str, QAction] = {}
+        for entry in ALIGN:
+            if entry is None:
+                self.align_menu.addSeparator()
+                continue
+            how, icon, text = entry
+            a = self.align_actions[how] = action(icon, tr(text), None, lambda h=how: self.align(h))
+            self.align_menu.addAction(a)
         self.a_order = QAction(tr('Nach Baumreihenfolge neu nummerieren'), self)
         self.a_order.triggered.connect(lambda: self.restructure(in_order(self.state)))
         self.add_button = QToolButton()
@@ -391,11 +490,18 @@ class ObjectEditor(QWidget):
             b = QToolButton()
             b.setDefaultAction(a)
             bar.addWidget(b)
+        self.align_button = QToolButton()
+        self.align_button.setIcon(theme.icon('align-horizontal-left'))
+        self.align_button.setToolTip(tr('Ausrichten am zuletzt angeklickten Objekt (dicker Rahmen); weitere Objekte mit Strg + Klick auswählen'))
+        self.align_button.setMenu(self.align_menu)
+        self.align_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        bar.addWidget(self.align_button)
         bar.addSpacing(8)
 
     def refresh_icons(self):
         """Follow a change between light and dark."""
         self.add_button.setIcon(theme.icon('list-add'))
+        self.align_button.setIcon(theme.icon('align-horizontal-left'))
         for a, name in self.icons:
             a.setIcon(theme.icon(name))
 
@@ -516,8 +622,8 @@ class ObjectEditor(QWidget):
         for bit, name in names:
             if field == 'flags' and bit in FIXED_FLAGS:
                 continue
-            c = QCheckBox(name)
-            c.toggled.connect(lambda on, b=bit: self._set_bits(field, b, b if on else 0))
+            c = BitBox(name)
+            c.changed.connect(lambda on, b=bit: self._set_bits(field, b, b if on else 0))
             grid.addWidget(c, len(out) // 2, len(out) % 2)
             out[bit] = c
         lay.addWidget(box)
@@ -556,6 +662,9 @@ class ObjectEditor(QWidget):
         self.title.setText(self.element.title)
         if self._source is not None:                           # the same object as before, whatever its number is now
             self.current = self.state.find(self._source)
+            self._others = [s for s in self._others if self.state.find(s) is not None]
+            if self.current is None and self._others:
+                self.current = self.state.find(self._others.pop())
         if self.state.get(self.current) is None:
             self.current = 0 if self.state.get(0) else None
         if shape(self.state) != self._shown:
@@ -595,8 +704,55 @@ class ObjectEditor(QWidget):
             self.canvas.show_screen(dialogs.draw(lay, mode, threed), pal, self.zoom_box.currentData())
 
     def select(self, obj: int | None):
-        self.current = obj
+        self.current, self._others = obj, []
         self._show_object()
+
+    def selection(self) -> list[int]:
+        """Numbers of all selected objects, the one others are aligned with first."""
+        return ([] if self.current is None else [self.current]) + [self.state.find(s) for s in self._others]
+
+    def select_several(self, objs: list[int], first: int | None = None):
+        """The root only on its own. first: the one others are aligned with."""
+        objs = [n for n in dict.fromkeys(objs) if n in self.parents] or objs[:1]
+        self.current = first if first in objs else objs[0] if objs else None
+        self._others = [self.state.get(n).src for n in objs if n != self.current]
+        self._show_object()
+
+    def toggle(self, obj: int | None):
+        chosen = self.selection()
+        if obj in chosen and len(chosen) > 1:
+            self.select_several([n for n in chosen if n != obj])
+        elif obj in self.parents and obj not in chosen:
+            self.select_several([obj, *chosen])
+
+    def select_siblings(self):
+        parent = self.parents.get(self.current, 0)
+        if self.state.get(parent) is not None and self.state.get(parent).children:
+            self.select_several(list(self.state.get(parent).children), self.current)
+
+    def _banded(self, keys: list[int], extend: bool):
+        inside = self._topmost([n for n in map(self._number, keys) if n in self.parents])
+        chosen = self.selection() if extend else []
+        if inside:
+            self.select_several(chosen + inside)
+
+    def _outline_selected(self):
+        if self._loading:
+            return
+        new = [n for n, it in self.nodes.items() if it.isSelected()]
+        added = [n for n in new if n not in self.selection()]
+        self.select_several(new or self.selection(), added[-1] if added else self.current)
+
+    def _topmost(self, objs: list[int]) -> list[int]:
+        """Without the objects that move along with another one; in the order of the outline."""
+        chosen, out = set(objs), []
+        for n in self.nodes:
+            up = self.parents.get(n)
+            while up is not None and up not in chosen:
+                up = self.parents.get(up)
+            if n in chosen and up is None:
+                out.append(n)
+        return out
 
     def select_parent(self):
         if self.current in self.parents:
@@ -620,18 +776,37 @@ class ObjectEditor(QWidget):
         self._source = s.src if s is not None else None
         self._update_actions()
         self._loading = True
+        objs, chosen = self.objects(), self.selection()
         self.canvas.current = o.index if o else None
+        self.canvas.others = [objs[n].index for n in chosen[1:] if n in objs]
         self.canvas.fixed = o is not None and self.current not in self.parents
         self.canvas.update()
         node = self.nodes.get(self.current)
         if self.outline.currentItem() is not node:
-            self.outline.setCurrentItem(node)
+            self.outline.selectionModel().setCurrentIndex(self.outline.indexFromItem(node) if node else QModelIndex(),
+                                                          QItemSelectionModel.SelectionFlag.NoUpdate)
+        for n, it in self.nodes.items():
+            if it.isSelected() != (n in chosen):
+                it.setSelected(n in chosen)
         self.panels_enabled(s is not None)
         if s is not None:
             self._fill_panel(o, s)
+            if self._others:
+                self._fill_several(chosen)
         else:
             self.panel_title.setText(tr('Kein Objekt gewählt'))
         self._loading = False
+
+    def _fill_several(self, chosen: list[int]):
+        """Flags, status and colors can be set for all selected objects at once."""
+        self.panel_title.setText(f'<b>{tr("{n} Objekte gewählt", n=len(chosen))}</b><br>'
+                                 + tr('Änderungen gelten für alle; Farben und 3D-Art zeigt Objekt {n}.', n=self.current))
+        for w in (self.name, self.type_box, self.text_row, self.open_button, self.char_row,
+                  *(s for pair in self.coords.values() for s in pair)):
+            w.setEnabled(False)
+        for boxes, field in ((self.flag_boxes, 'flags'), (self.state_boxes, 'state')):
+            for bit, c in boxes.items():
+                c.show_values({bool(getattr(self.state.get(n), field) & bit) for n in chosen})
 
     def panels_enabled(self, on: bool):
         for w in self._panel_widgets():
@@ -639,7 +814,8 @@ class ObjectEditor(QWidget):
 
     def _panel_widgets(self) -> list[QWidget]:
         return [self.name, self.type_box, self.text_row, self.open_button, self.spec_box, self.threed,
-                *(s for pair in self.coords.values() for s in pair), *self.flag_boxes.values(), *self.state_boxes.values()]
+                self.char_row, *(s for pair in self.coords.values() for s in pair), *self.flag_boxes.values(),
+                *self.state_boxes.values()]
 
     def _fill_panel(self, o: rsc.Object, s: ObjState):
         self.panel_title.setText(f'<b>{tr("Objekt {n}", n=s.obj)}</b>' + (f' · {s.name}' if s.name else ''))
@@ -677,20 +853,22 @@ class ObjectEditor(QWidget):
             self.pattern.setCurrentIndex(s.spec >> 4 & 7)
             self.opaque.setChecked(bool(s.spec & 0x80))
         for bit, c in self.flag_boxes.items():
-            c.setChecked(bool(s.flags & bit))
+            c.show_values({bool(s.flags & bit)})
         self.threed.setCurrentIndex(self.threed.findData(s.flags & 0x0600))
         for bit, c in self.state_boxes.items():
-            c.setChecked(bool(s.state & bit))
+            c.show_values({bool(s.state & bit)})
 
     # ------------------------------------------------------------------ Editing
 
     def change(self, merge=None, **changes):
         if self._loading or self.current is None:
             return
-        state = self.state.with_obj(self.current, **changes)
+        self._store(self.state.with_obj(self.current, **changes), merge)
+
+    def _store(self, state: TreeState, merge=None):
         if state != self.state:
             self.pinned.emit()
-            self.doc.edit(self.element, state, (self.current, merge) if merge else None)
+            self.doc.edit(self.element, state, (tuple(self.selection()), merge) if merge else None)
 
     def _raw(self, text: str) -> bytes | None:
         try:
@@ -717,13 +895,19 @@ class ObjectEditor(QWidget):
 
     def _set_spec(self, keep: int, bits: int, merge=None):
         if not self._loading and self.current is not None:
-            spec = self.state.get(self.current).spec
-            if spec is not None:
-                self.change(merge, spec=spec & keep & 0xFFFFFFFF | bits)
+            state = self.state
+            for n in self.selection():
+                spec = state.get(n).spec
+                if spec is not None:
+                    state = state.with_obj(n, spec=spec & keep & 0xFFFFFFFF | bits)
+            self._store(state, merge)
 
     def _set_bits(self, field: str, mask: int, bits: int):
         if not self._loading and self.current is not None:
-            self.change(**{field: getattr(self.state.get(self.current), field) & ~mask | bits})
+            state = self.state
+            for n in self.selection():
+                state = state.with_obj(n, **{field: getattr(state.get(n), field) & ~mask | bits})
+            self._store(state)
 
     def _set_coord(self, key: str):
         chars, off = self.coords[key]
@@ -738,13 +922,46 @@ class ObjectEditor(QWidget):
         mode = self.screen()[0]
         return objinfo.pixels(self.objects()[obj], mode.font.width, mode.font.height, mode.width)
 
-    def set_geometry(self, new: Geometry, merge=None):
+    def _placed(self, state: TreeState, obj: int, new: Geometry) -> TreeState:
         """New position and size in pixels; unchanged values keep their exact stored form."""
-        mode, old, changes = self.screen()[0], self.geometry_of(self.current), {}
+        mode, old, changes = self.screen()[0], self.geometry_of(obj), {}
         for key, a, b, cell in zip('xywh', old, new, (mode.font.width, mode.font.height) * 2):
             if a != b:
                 changes[key] = encode_width(b, cell, mode.width) if key == 'w' else encode(b, cell)
-        self.change(merge, **changes)
+        return state.with_obj(obj, **changes)
+
+    def _move(self, dx: int, dy: int, merge=None):
+        """All selected objects by the same distance."""
+        state, objs = self.state, self._topmost(self.selection())
+        dx, dy = self._limited(objs, dx, dy)
+        for n in objs:
+            x, y, w, h = self.geometry_of(n)
+            state = self._placed(state, n, (x + dx, y + dy, w, h))
+        self._store(state, merge)
+
+    def _limited(self, objs: list[int], dx: int, dy: int) -> tuple[int, int]:
+        """Coordinates reach only 127 pixels to the left and up; a group must not lose its arrangement there."""
+        places = [self.geometry_of(n) for n in objs]
+        return max(dx, min(0, -127 - min(p[0] for p in places))), max(dy, min(0, -127 - min(p[1] for p in places)))
+
+    def align(self, how: str):
+        """The selected objects with the one clicked last."""
+        state, objs = self.state, self._topmost(self.selection())
+        ref = self.current
+        while ref not in objs:                                 # it moves along with a selected box
+            ref = self.parents[ref]
+        if how in ('width', 'height'):
+            key = how[0]
+            for n in objs:
+                state = state.with_obj(n, **{key: getattr(state.get(ref), key)})
+        else:
+            rects = {n: (*self._origin(n), *self.geometry_of(n)[2:]) for n in objs}
+            snap = self._steps() if how in ('center', 'middle', 'hspace', 'vspace') else (1, 1)
+            for n, place in arranged(rects, ref, how).items():
+                old, own = rects[n], self.geometry_of(n)
+                new = [own[i] if place[i] == old[i] else round((own[i] + place[i] - old[i]) / snap[i]) * snap[i] for i in (0, 1)]
+                state = self._placed(state, n, (*new, *own[2:]))
+        self._store(state)
 
     def _snapped(self, handle, dx: int, dy: int) -> Geometry:
         x, y, w, h = self.geometry_of(self.current)
@@ -766,23 +983,34 @@ class ObjectEditor(QWidget):
         if self.current is None:
             return
         new = self._snapped(handle, dx, dy)
+        old, moving = self.geometry_of(self.current), self._topmost(self.selection())
+        if handle is None:
+            step = self._limited(moving, new[0] - old[0], new[1] - old[1])
+            new = (old[0] + step[0], old[1] + step[1], *old[2:])
         if finished:
-            self.set_geometry(new)
+            if handle is None:
+                self._move(*step)
+            else:
+                self._store(self._placed(self.state, self.current, new))
             return
-        old, r = self.geometry_of(self.current), self.canvas.rects.get(self.canvas.current)
-        if r is not None:
-            self.canvas.ghost = self.canvas.to_view((r[0] + new[0] - old[0], r[1] + new[1] - old[1],
-                                                     r[2] + new[2] - old[2], r[3] + new[3] - old[3]))
+        objs = self.objects()
+        rects = [self.canvas.rects[objs[n].index] for n in moving if objs[n].index in self.canvas.rects]
+        if rects:
+            d = [b - a for a, b in zip(old, new)]
+            self.canvas.ghosts = [self.canvas.to_view(tuple(a + b for a, b in zip(r, d))) for r in rects]
             self.canvas.update()
             self.status.emit(tr('x {x}, y {y}, Breite {w}, Höhe {h} Pixel', x=new[0], y=new[1], w=new[2], h=new[3]))
 
     def _nudged(self, dx: int, dy: int, resize: bool):
-        x, y, w, h = self.geometry_of(self.current)
         sx, sy = self._steps()
-        if resize:
-            self.set_geometry((x, y, max(1, w + dx * sx), max(1, h + dy * sy)), 'size')
-        else:
-            self.set_geometry((x + dx * sx, y + dy * sy, w, h), 'move')
+        if not resize:
+            self._move(dx * sx, dy * sy, 'move')
+            return
+        state = self.state
+        for n in self.selection():
+            x, y, w, h = self.geometry_of(n)
+            state = self._placed(state, n, (x, y, max(1, w + dx * sx), max(1, h + dy * sy)))
+        self._store(state, 'size')
 
     # ------------------------------------------------------------------ Structure
 
@@ -796,14 +1024,17 @@ class ObjectEditor(QWidget):
     def _update_actions(self):
         n, state, menu = self.current, self.state, None
         ok = self.element.regular and state.get(n) is not None
+        several = self._topmost(self.selection())
         up = down = remove = copy = False
         if ok and self.element.kind == 'menu':
             menu = self.menu()
             ok = menu is not None
-            if ok:
+            if ok and not self._others:
                 remove = menu.can_delete(n) and not self._locked(n)
                 copy = menu.can_insert(n) and menu.role(n)[0] == 'item' and state.get(n).text is not None
                 up, down = (menu.neighbor(n, d) is not None for d in (-1, 1))
+        elif ok and self._others:
+            remove = copy = not any(self._locked(c) for c in several)
         elif ok and n:
             siblings = state.get(state.parent(n)).children
             remove = copy = not self._locked(n)
@@ -812,6 +1043,9 @@ class ObjectEditor(QWidget):
         self.a_order.setEnabled(ok and self.element.kind != 'menu')
         for a, on in zip(self.actions_, (copy, remove, up, down)):
             a.setEnabled(on)
+        self.align_button.setEnabled(len(several) > 1)
+        for how, a in self.align_actions.items():
+            a.setEnabled(len(several) > (2 if how in ('hspace', 'vspace') else 1))
         drag = self.element.regular and self.element.kind != 'menu'
         self.outline.setDragEnabled(drag)
         self.outline.setAcceptDrops(drag)
@@ -847,24 +1081,26 @@ class ObjectEditor(QWidget):
         if widget is self.canvas:
             at = self.canvas.r and self.canvas.r.hit and self.canvas.r.hit(
                 pos.x() // self.canvas.zoom, pos.y() // (self.canvas.zoom * self.canvas.aspect))
-            if at is not None:
+            if at is not None and self._number(at) not in self.selection():
                 self.select(self._number(at))
         m = QMenu(self)
         if self.add_button.isEnabled():
             m.addMenu(self.add_menu)
-        m.addActions(self.actions_)
+        m.addActions([*self.actions_, self.a_all])
+        if self._others:
+            m.addMenu(self.align_menu)
         if self.element.kind != 'menu':
             m.addSeparator()
             m.addAction(self.a_order)
         m.exec((widget.viewport() if widget is self.outline else widget).mapToGlobal(pos))
 
-    def restructure(self, state: TreeState, select: Source | None = None):
-        """One undo step; the selection stays on its object or goes to `select`."""
+    def restructure(self, state: TreeState, select: Source | None = None, others: list[Source] = []):
+        """One undo step; the selection stays on its objects or goes to `select` and `others`."""
         if state == self.state:
             return
         self.pinned.emit()
         if select is not None:
-            self._source = select
+            self._source, self._others = select, list(others)
         self.doc.edit(self.element, state)
 
     def add(self, new: ObjState):
@@ -897,11 +1133,20 @@ class ObjectEditor(QWidget):
         if self.element.kind == 'menu':
             self.add_entry(state.get(n).text)
             return
-        new = [replace(o, ref=self.doc.new_ted(o.ref.state)) if getattr(o.ref, 'kind', '') == 'ted' else o
-               for o in extract(state, n)]                     # every field needs a TEDINFO of its own
-        o, parent = new[0], state.parent(n)
-        new[0] = replace(o, y=o.y & 0xFF00 | min(255, (o.y & 0xFF) + max(1, o.h & 0xFF)))
-        self.restructure(insert(state, parent, new, state.get(parent).children.index(n) + 1), new[0].src)
+        objs, down = self._topmost(self.selection()), max(1, state.get(n).h & 0xFF)
+        if len(objs) > 1:                                      # below all of them, in the same arrangement
+            rows = [(self._origin(c)[1], self.geometry_of(c)[3]) for c in objs]
+            down = max(1, -((min(y for y, _ in rows) - max(y + h for y, h in rows)) // self.screen()[0].font.height))
+        copies = {}
+        for c in objs:
+            new = [replace(o, ref=self.doc.new_ted(o.ref.state)) if getattr(o.ref, 'kind', '') == 'ted' else o
+                   for o in extract(state, c)]                 # every field needs a TEDINFO of its own
+            new[0] = replace(new[0], y=new[0].y & 0xFF00 | min(255, (new[0].y & 0xFF) + down))
+            parent = state.parent(c)
+            state = insert(state, parent, new, state.get(parent).children.index(c) + 1)
+            copies[c] = new[0].src
+        first = copies.pop(n, None) or copies.pop(objs[0])
+        self.restructure(state, first, list(copies.values()))
 
     def delete(self):
         state, n = self.state, self.current
@@ -911,7 +1156,11 @@ class ObjectEditor(QWidget):
             near = menu.neighbor(n, -1) if near is None else near
             self.restructure(menu.delete(n), state.get(near).src if near is not None else None)
         else:
-            self.restructure(delete(state, n), state.get(state.parent(n)).src)
+            objs = self._topmost(self.selection())
+            parent, gone = state.get(state.parent(objs[0])).src, [state.get(c).src for c in objs]
+            for src in gone:
+                state = delete(state, state.find(src))
+            self.restructure(state, parent)
 
     def shift(self, step: int):
         """Change places with the neighbor: drawing order in dialogs, position in menus."""
@@ -930,14 +1179,23 @@ class ObjectEditor(QWidget):
         return x, y
 
     def move_to(self, obj: int, parent: int, pos: int):
-        """Into another box or to another place in the order; on the screen the object stays where it is."""
-        old = self.state.parent(obj)
-        if old is None or parent in self.state.subtree(obj):
+        """
+        Into another box or to another place in the order, with everything selected if `obj` is;
+        on the screen the objects stay where they are.
+        """
+        state = self.state
+        objs = self._topmost(self.selection()) if obj in self.selection() else [obj]
+        if 0 in objs or any(parent in state.subtree(n) for n in objs):
             return
-        state = move(self.state, obj, parent, pos)
-        if parent != old:
-            font, (ax, ay), (bx, by) = self.screen()[0].font, self._origin(old), self._origin(parent)
-            x, y = self.geometry_of(obj)[:2]
+        kept = [c for c in state.get(parent).children if c != obj][:pos]
+        before = next((c for c in reversed(kept) if c not in objs), None)
+        font, (bx, by) = self.screen()[0].font, self._origin(parent)
+        for n in objs:
+            row = [c for c in state.get(parent).children if c != n]
+            old, before, pos = self.state.parent(n), n, row.index(before) + 1 if before is not None else 0
+            state = move(state, n, parent, pos)
+            ax, ay = self._origin(old)
             if (ax, ay) != (bx, by):
-                state = state.with_obj(obj, x=encode(x + ax - bx, font.width), y=encode(y + ay - by, font.height))
+                x, y = self.geometry_of(n)[:2]
+                state = state.with_obj(n, x=encode(x + ax - bx, font.width), y=encode(y + ay - by, font.height))
         self.restructure(state)

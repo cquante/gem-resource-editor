@@ -98,6 +98,13 @@ Umschalt: Größe), Esc wählt das Elternobjekt. Positionen rasten auf Zeichen, 
 stehen Typ, Text, Lage, Flags, Status, 3D-Art und das Aussehen von Kästen. Ein Doppelklick öffnet Bild oder TEDINFO
 eines Objekts. Hinweise melden Objekte, die nicht anklickbar sind, oder einen Dialog, der sich nicht verlassen lässt.
 
+Strg oder Umschalt + Klick wählt mehrere Objekte, ebenso ein Rahmen, der auf dem Hintergrund des Dialogs aufgezogen
+wird; mit gedrückter Umschalttaste darf er auch in einem Kasten beginnen. Strg+A wählt alles im selben Kasten. Gewählte
+Objekte werden gemeinsam verschoben, dupliziert und gelöscht, und Flags, Status und Farben gelten für alle. „Ausrichten“
+richtet sie am zuletzt angeklickten Objekt aus (dicker Rahmen), gibt ihnen gleiche Breite oder Höhe oder verteilt sie
+gleichmäßig. Die Nummern ändern sich dadurch nicht. In Menüs lassen sich mehrere Objekte verschieben und ausrichten,
+aber nur einzeln anlegen und löschen.
+
 Die Knöpfe über der Zeichnung (oder das Kontextmenü) fügen Objekte hinzu, duplizieren (Strg+D) und löschen (Entf) sie
 und ändern ihre Reihenfolge (Strg+Hoch, Strg+Runter). In der Liste eines Dialogs lassen sie sich auch in einen anderen
 Kasten ziehen; auf dem Bildschirm bleiben sie dabei an ihrem Platz. In Menüs kommen Einträge, Trennlinien und ganze

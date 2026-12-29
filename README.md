@@ -95,6 +95,12 @@ Esc selects the parent. Positions snap to characters, half characters or pixels.
 position, flags, state, 3D kind and the look of boxes. A double click opens the image or TEDINFO of an object.
 Hints below point out objects that cannot be clicked or a dialog that cannot be left.
 
+Ctrl or Shift + click selects several objects, as does a rubber band drawn on the background of the dialog; with Shift
+held down it can start inside a box, too. Ctrl+A selects everything in the same box. The selected objects are moved,
+duplicated and deleted together, and flags, status and colors apply to all of them. “Align” lines them up with the
+object clicked last (bold frame), gives them the same width or height, or distributes them evenly. Numbers do not
+change by that. In menus several objects can be moved and aligned, but only added and deleted one by one.
+
 The buttons above the drawing (or the context menu) add, duplicate (Ctrl+D) and delete (Del) objects and change their
 order (Ctrl+Up, Ctrl+Down). In the list of a dialog, objects can also be dragged into another box; they stay in place
 on the screen. In menus, entries, separators and whole menus are added, and boxes and positions adjust themselves. The
