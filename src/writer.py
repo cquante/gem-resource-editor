@@ -631,10 +631,10 @@ def apply(data: bytes, elements, dropped=()) -> tuple[bytes, dict[int, int]]:
             if e.new and not e.gone:
                 p.add_tree(e)
         for e in trees:
-            if e.modified and not e.gone:
+            if e.state != e.saved and not e.gone:
                 p.write_tree(p.numbers[id(e)], e.state)
         for e in old(cicons + strings + blocks):
-            if not e.modified or e.gone:
+            if e.state == e.saved or e.gone:
                 continue
             if e.kind == 'cicon':
                 p.write_cicon(e.cicon_index, e.state)

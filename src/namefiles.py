@@ -1,10 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Christian Quante
 """
-Carrying the numbers in name files along when elements or objects are deleted or renumbered.
-
-Only the numbers of the entries change, entries of what was deleted are dropped; everything else
-in the file stays as it is. The formats are described at the parsers in rsc.py.
+Bringing name files up to date: numbers of what was renumbered, entries of what was deleted, and
+new or changed names. Everything else in the file stays as it is. The formats are described at the parsers in rsc.py.
 """
 
 from __future__ import annotations
@@ -15,6 +13,9 @@ from pathlib import Path
 import rsc
 from i18n import tr
 
+# (table, tree or number, object or 0) -> (name, kind as in DEF); table: 'tree', 'object', 'string', 'image'
+Names = dict[tuple[str, int, int], tuple[str, int]]
+LIMITS = {'.def': 8, '.rsd': 8, '.dfn': 8, '.hrd': 16, '.rso': 255}        # room for a name; .rsm cannot be written
 SUFFIXES = ('.hrd', '.def', '.rsd', '.dfn', '.rso', '.rsm')
 
 
@@ -33,18 +34,54 @@ class Moves:
         t, o = self.trees.get(tree, tree), self.objects.get((tree, obj), obj)
         return None if t is None or o is None else (t, o)
 
-    def element(self, kind: int, index: int) -> int | None:
-        """New number of a tree or free element; kind as in DEF."""
-        table = (self.strings if kind in (rsc.DEF_ALERT, rsc.DEF_STRING) else
-                 self.images if kind in (rsc.DEF_IMAGE, rsc.DEF_IMAGE_ALT) else self.trees)
-        return table.get(index, index)
-
     def apply(self, names: rsc.DefNames) -> rsc.DefNames:
         move = lambda d, m: {n: v for k, v in d.items() if (n := m.get(k, k)) is not None}
         return rsc.DefNames(move(names.trees, self.trees),
                             {n: v for k, v in names.objects.items() if (n := self.object(*k)) is not None},
                             move(names.strings, self.strings), move(names.images, self.images),
                             move(names.tree_types, self.trees), names.warnings)
+
+
+class Update:
+    """What happens to the entries of one file. `names`: changed names by new number, empty: removed."""
+
+    def __init__(self, moves: Moves, names: Names, limit: int):
+        self.moves = moves
+        self.names = {k: (n[:limit], kind) for k, (n, kind) in names.items()}
+        self.left = {k: v for k, v in self.names.items() if v[0]}              # not in the file so far
+
+    def entry(self, table: str, index: int, obj: int = 0) -> tuple[int, int, str | None] | None:
+        """New numbers and the new name (None: as before) of an entry; None if its owner is gone."""
+        if table == 'object':
+            key = self.moves.object(index, obj)
+        else:
+            new = {'tree': self.moves.trees, 'string': self.moves.strings, 'image': self.moves.images}[table].get(index, index)
+            key = None if new is None else (new, obj)
+        if key is None:
+            return None
+        self.left.pop((table, *key), None)
+        return *key, self.names.get((table, *key), (None, 0))[0]
+
+    def apply(self, names: rsc.DefNames) -> rsc.DefNames:
+        out = self.moves.apply(names)
+        for (table, index, obj), (name, kind) in self.names.items():
+            d = {'tree': out.trees, 'object': out.objects, 'string': out.strings, 'image': out.images}[table]
+            key = (index, obj) if table == 'object' else index
+            d.pop(key, None)
+            if name:
+                d[key] = name
+            if table == 'tree':
+                if name:
+                    out.tree_types.setdefault(index, kind)
+                else:
+                    out.tree_types.pop(index, None)
+        return out
+
+
+def table_of(kind: int) -> str:
+    """Kind of a tree or free element as in DEF."""
+    return ('string' if kind in (rsc.DEF_ALERT, rsc.DEF_STRING) else
+            'image' if kind in (rsc.DEF_IMAGE, rsc.DEF_IMAGE_ALT) else 'tree')
 
 
 def siblings(path: Path) -> list[Path]:
@@ -56,59 +93,86 @@ def siblings(path: Path) -> list[Path]:
         return []
 
 
-def _table(data: bytes, size: int, moves: Moves, little: bool) -> bytes:
+def _number(table: str, index: int, obj: int) -> int:
+    if max(index, obj) > 255 and table == 'object':
+        raise ValueError(index, obj)
+    return index << 8 | obj if table == 'object' else index
+
+
+def _table(data: bytes, size: int, up: Update, little: bool) -> bytes:
     """DEF, RSD and DFN: a count, then entries of fixed size; the last one may be cut short."""
     order = 'little' if little else 'big'
     count = int.from_bytes(data[:2], order)
+    at, name_at = (0, 4) if little else (2, 6)                 # word: number, or tree · 256 + object
     out = []
     for i in range(count):
         e = bytearray(data[2 + i * size:2 + (i + 1) * size])
-        at = 0 if little else 2                                # word: number, or tree · 256 + object
         index = int.from_bytes(e[at:at + 2], order)
         if little:
             is_obj = e[2] == 0
-            kind = {1: rsc.DEF_STRING, 4: rsc.DEF_STRING, 2: rsc.DEF_IMAGE if e[3] else rsc.DEF_MENU}.get(e[2], rsc.DEF_DIALOG)
+            kind = {1: rsc.DEF_STRING, 4: rsc.DEF_ALERT, 2: rsc.DEF_IMAGE if e[3] else rsc.DEF_MENU}.get(e[2], rsc.DEF_DIALOG)
         else:
             is_obj, kind = e[4] == 1, e[5]
-        if is_obj:
-            key = moves.object(index >> 8, index & 0xFF)
-            if key is not None and max(key) > 255:
-                raise ValueError(key)
-            new = None if key is None else key[0] << 8 | key[1]
+        table = 'object' if is_obj else table_of(kind)
+        new = up.entry(table, *((index >> 8, index & 0xFF) if is_obj else (index,)))
+        if new is None or new[2] == '':
+            continue
+        e[at:at + 2] = _number(table, *new[:2]).to_bytes(2, order)
+        if new[2] is not None:
+            e[name_at:name_at + 8] = new[2].encode('ascii').ljust(8, b'\0')
+            if not little:
+                e[name_at + 8:name_at + 9] = b'\0'
+        out.append(bytes(e))
+    for (table, index, obj), (name, kind) in sorted(up.left.items()):
+        out = [e.ljust(size, b'\0') for e in out]
+        number = _number(table, index, obj).to_bytes(2, order)
+        if little:
+            types = {rsc.DEF_MENU: (2, 0), rsc.DEF_IMAGE: (2, 1), rsc.DEF_STRING: (1, 0), rsc.DEF_ALERT: (4, 0)}
+            head = number + bytes((0, 0) if table == 'object' else types.get(kind, (3, 0)))
         else:
-            new = moves.element(kind, index)
-        if new is not None:
-            e[at:at + 2] = new.to_bytes(2, order)
-            out.append(bytes(e))
+            head = bytes(2) + number + bytes((1, 0) if table == 'object' else (0, kind))
+        out.append((head + name.encode('ascii')).ljust(size, b'\0'))
     return len(out).to_bytes(2, order) + b''.join(out) + data[2 + count * size:]
 
 
-def _hrd(data: bytes, moves: Moves) -> bytes:
-    kinds = {rsc.HRD_ALERT: rsc.DEF_ALERT, rsc.HRD_FREESTR: rsc.DEF_STRING, rsc.HRD_FREEBIT: rsc.DEF_IMAGE,
+HRD_KINDS = {rsc.HRD_ALERT: rsc.DEF_ALERT, rsc.HRD_FREESTR: rsc.DEF_STRING, rsc.HRD_FREEBIT: rsc.DEF_IMAGE,
              rsc.HRD_DIALOG: rsc.DEF_DIALOG, rsc.HRD_MENU: rsc.DEF_MENU}
+
+
+def _hrd(data: bytes, up: Update) -> bytes:
     out, pos = bytearray(data[:8]), 8
+    word = lambda v: v.to_bytes(2, 'big')
     while pos + 6 <= len(data) and data[pos] != rsc.HRD_EOF:
         end = data.find(b'\0', pos + 6) + 1 or len(data)
         e = bytearray(data[pos:end])
         tree, obj = int.from_bytes(e[2:4], 'big'), int.from_bytes(e[4:6], 'big')
         pos = end
         if e[0] == rsc.HRD_OBJECT:
-            key = moves.object(tree, obj)
-        elif e[0] in kinds:
-            new = moves.element(kinds[e[0]], tree)
-            key = None if new is None else (new, obj)
+            new = up.entry('object', tree, obj)
+        elif e[0] in HRD_KINDS:
+            new = up.entry(table_of(HRD_KINDS[e[0]]), tree)
+            new = new and (new[0], obj, new[2])
         else:
-            key = tree, obj
-        if key is not None:
-            e[2:6] = key[0].to_bytes(2, 'big') + key[1].to_bytes(2, 'big')
+            new = tree, obj, None
+        if new is not None and new[2] != '':
+            e[2:6] = word(new[0]) + word(new[1])
+            if new[2] is not None:
+                e[6:] = new[2].encode('ascii') + b'\0'
             out += e
+    types = {v: k for k, v in HRD_KINDS.items()}
+    for (table, index, obj), (name, kind) in sorted(up.left.items(), key=lambda e: (e[0][1], e[0][0] == 'object', e[0][2])):
+        typ = rsc.HRD_OBJECT if table == 'object' else types.get(kind, rsc.HRD_DIALOG)
+        out += bytes((typ, 0)) + word(index) + word(obj) + name.encode('ascii') + b'\0'
     return bytes(out + data[pos:])
 
 
-def _rso(data: bytes, moves: Moves) -> bytes:
+def _rso(data: bytes, up: Update) -> bytes:
+    """Entries whose name is removed stay with an empty one, because comments and objects hang on them."""
     r = rsc.Reader(data, little=False)
     pos = 262 if r.w(8) == 1 else r.l(4)
     out = bytearray(data[:pos])
+    word = lambda v: v.to_bytes(2, 'big')
+    text = lambda s: bytes([len(s)]) + s.encode('ascii')
 
     def lines(p: int) -> int:
         """Behind the comment lines at p, which end with an empty one."""
@@ -116,26 +180,41 @@ def _rso(data: bytes, moves: Moves) -> bytes:
             p += n + 1
         return p + 1
 
+    def entry(p: int, head: bytes, name: str | None) -> tuple[bytes, int]:
+        """The entry with its name at p, and the position behind it."""
+        behind = p + 1 + r.b(p)
+        end = lines(behind)
+        return head + (data[p:behind] if name is None else text(name)) + data[behind:end], end
+
+    def new_objects(tree: int) -> bytes:
+        keys = sorted(k for k in up.left if k[0] == 'object' and k[1] == tree)
+        return b''.join(word(k[2]) + text(up.left.pop(k)[0]) + b'\0' for k in keys)
+
     start, pos = pos, lines(pos)
     out += data[start:pos]
     while (index := r.w(pos)) != rsc.RSO_ENDMARK:
-        start, kind = pos, r.w(pos + 2)
+        kind = r.w(pos + 2)
         if kind > rsc.DEF_IMAGE_ALT:
             break                                              # unknown from here on: keep as it is
-        pos = lines(pos + 5 + r.b(pos + 4))
-        new = moves.element(kind, index)
-        if new is not None:
-            out += new.to_bytes(2, 'big') + data[start + 2:pos]
+        new = up.entry(table_of(kind), index)
+        raw, pos = entry(pos + 4, word(new[0] if new else 0) + word(kind), new[2] if new else None)
+        out += raw if new else b''
         if kind > rsc.DEF_DIALOG:
             continue
         while (obj := r.w(pos)) != rsc.RSO_ENDMARK:
-            start, pos = pos, lines(pos + 3 + r.b(pos + 2))
-            key = moves.object(index, obj)
-            if key is not None:
-                out += key[1].to_bytes(2, 'big') + data[start + 2:pos]
-        if new is not None:
-            out += data[pos:pos + 2]
+            at = up.entry('object', index, obj)
+            raw, pos = entry(pos + 2, word(at[1] if at else 0), at[2] if at else None)
+            out += raw if at else b''
+        if new:
+            out += new_objects(new[0]) + data[pos:pos + 2]
         pos += 2
+    for key in sorted(k for k in up.left if k[0] != 'object'):
+        name, kind = up.left.pop(key)
+        out += word(key[1]) + word(kind) + text(name) + b'\0'
+        if key[0] == 'tree':
+            out += new_objects(key[1]) + word(rsc.RSO_ENDMARK)
+    for tree in sorted({k[1] for k in up.left}):               # objects of trees without an entry
+        out += word(tree) + word(rsc.DEF_DIALOG) + b'\0\0' + new_objects(tree) + word(rsc.RSO_ENDMARK)
     return bytes(out + data[pos:])
 
 
@@ -143,26 +222,39 @@ def _content(names: rsc.DefNames) -> tuple:
     return names.trees, names.objects, names.strings, names.images, names.tree_types
 
 
-def patch(path: Path, moves: Moves) -> bytes | None:
-    """The contents of the name file with new numbers; None if this is not possible safely."""
+def patch(path: Path, moves: Moves, names: Names | None = None) -> bytes | None:
+    """The contents of the name file brought up to date; None if this is not possible safely."""
     data, suffix = path.read_bytes(), path.suffix.lower()
     try:
         before = rsc.parse_names(path)
-        want = moves.apply(before)
+        up = Update(moves, names or {}, LIMITS.get(suffix, 255))
+        want = up.apply(before)
         if _content(want) == _content(before):
             return data
         if suffix == '.hrd':
-            out, parse = _hrd(data, moves), rsc.parse_hrd
+            out, parse = _hrd(data, up), rsc.parse_hrd
         elif suffix == '.rso':
-            out, parse = _rso(data, moves), rsc.parse_rso
+            out, parse = _rso(data, up), rsc.parse_rso
         elif suffix == '.rsm':
             return None                                        # carries a checksum of unknown kind
         else:
-            out = _table(data, 14 if suffix == '.dfn' else 16, moves, suffix == '.dfn')
+            out = _table(data, 14 if suffix == '.dfn' else 16, up, suffix == '.dfn')
             parse = rsc.parse_dfn if suffix == '.dfn' else rsc.parse_def
         return out if _content(parse(out)) == _content(want) else None
     except (rsc.RscError, ValueError, IndexError, OverflowError):
         return None
+
+
+def new_hrd(names: Names) -> bytes:
+    """A name file with all names; HRD because it takes long names and is read first."""
+    return _hrd(b'\0\1' + bytes(6) + bytes((rsc.HRD_EOF,)) + bytes(6), Update(Moves(), names, LIMITS['.hrd']))
+
+
+def shortened(path: Path, names: Names) -> str:
+    """A notice if the file has no room for some of the names."""
+    limit = LIMITS.get(path.suffix.lower(), 255)
+    long = [n for n, _ in names.values() if len(n) > limit]
+    return tr('{file}: Namen auf {n} Zeichen gekürzt: {list}', file=path.name, n=limit, list=', '.join(long[:6])) if long else ''
 
 
 def failed(path: Path) -> str:

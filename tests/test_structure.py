@@ -232,5 +232,102 @@ class Elements(unittest.TestCase):
                 self.assertEqual(doc.names.objects, {})
 
 
+class Naming(unittest.TestCase):
+    def name_all(self, doc):
+        dialog = doc.of_kind('dialog')[0]
+        doc.rename(dialog, 'HAUPT')
+        doc.edit(dialog, dialog.state.with_obj(1, name='GRUSS').with_obj(2, name='').with_obj(3, name='NEU'))
+        doc.rename(doc.of_kind('menu')[0], 'LEISTE')
+        doc.rename(doc.of_kind('alert')[0], 'WARNUNG')
+        doc.rename(next(e for e in doc.images if e.nameable), 'BILD')
+
+    def test_every_format(self):
+        for suffix, data in name_files().items():
+            with self.subTest(suffix):
+                doc = document()
+                p = doc.path.with_suffix('.' + suffix)
+                p.write_bytes(data)
+                doc = Document(doc.path)
+                before = doc.data
+                self.name_all(doc)
+                self.assertTrue(doc.modified)
+                doc.save()
+                self.assertEqual((doc.name_notes, doc.modified), ([], False))
+                self.assertEqual(doc.path.read_bytes(), before)          # names do not touch the resource
+                n = rsc.parse_names(p)
+                self.assertEqual(n.trees, {0: 'HAUPT', 1: 'LEISTE'})
+                self.assertEqual(n.objects, {(0, 1): 'GRUSS', (0, 3): 'NEU', (0, 8): 'OK'})
+                self.assertEqual((n.strings, n.images), ({0: 'WARNUNG', 1: 'FREI'}, {0: 'BILD'}))
+                self.assertEqual(n.tree_types[1], rsc.DEF_MENU)
+                again = Document(doc.path)
+                self.assertEqual([e.title for e in again.elements], [e.title for e in doc.elements])
+                self.assertEqual(p.read_bytes()[-4:], data[-4:]) if suffix in ('hrd', 'rso') else None
+
+    def test_new_name_file(self):
+        doc = document()
+        doc.save()
+        self.assertEqual(namefiles.siblings(doc.path), [])
+        self.name_all(doc)
+        first = doc.trees[0]
+        doc.delete(doc.of_kind('menu')[0])
+        doc.save()
+        names = rsc.parse_names(doc.path.with_suffix('.hrd'))
+        self.assertEqual((names.trees, names.objects), ({0: 'HAUPT'}, {(0, 1): 'GRUSS', (0, 3): 'NEU'}))
+        self.assertEqual(doc.names_path.suffix, '.hrd')
+        doc.undo(first)
+        self.assertEqual(first.state.get(1).name, '')
+        doc.undo(first)
+        self.assertEqual((first.name, doc.modified), ('', True))
+        doc.save()
+        names = rsc.parse_names(doc.path.with_suffix('.hrd'))
+        self.assertEqual((names.trees, names.objects, len(names.strings)), ({}, {}, 1))
+
+    def test_only_changed_names_reach_other_files(self):
+        doc = document()
+        files = name_files()
+        doc.path.with_suffix('.rso').write_bytes(files['rso'])
+        doc.path.with_suffix('.def').write_bytes(files['DEF'].replace(b'HALLO', b'ANDRS'))
+        doc = Document(doc.path)
+        doc.path.with_suffix('.def').rename(doc.path.with_suffix('.dfx'))
+        doc = Document(doc.path)                                 # reads the RSO now
+        doc.path.with_suffix('.dfx').rename(doc.path.with_suffix('.def'))
+        doc.rename(doc.trees[0], 'EIN_LANGER_NAME')
+        doc.save()
+        self.assertIn('EIN_LANGER_NAME', doc.name_notes[0])
+        names = rsc.parse_names(doc.path.with_suffix('.def'))
+        self.assertEqual((names.trees[0], names.objects[0, 1]), ('EIN_LANG', 'ANDRS'))
+        self.assertEqual(rsc.parse_names(doc.path.with_suffix('.rso')).trees[0], 'EIN_LANGER_NAME')
+
+    def test_header(self):
+        doc = document()
+        self.name_all(doc)
+        dialog = doc.of_kind('dialog')[0]
+        doc.edit(dialog, dialog.state.with_obj(5, name='NEU').with_obj(6, name='default').with_obj(7, name='*/ x'))
+        doc.save()
+        target = doc.path.with_suffix('.h')
+        target.write_text('/* foreign */')
+        doc.rename(dialog, 'HAUPT2')
+        doc.save()
+        self.assertEqual(target.read_text(), '/* foreign */')            # not ours
+        problems = doc.write_header(target)
+        self.assertEqual(target.with_name(target.name + '.bak').read_text(), '/* foreign */')
+        self.assertEqual(len(problems), 3)
+        defined = lambda: dict(line.split()[1:3] for line in target.read_text().splitlines() if line.startswith('#define'))
+        self.assertEqual(defined(), {'HAUPT2': '0', 'GRUSS': '1', 'NEU': '3', 'LEISTE': '1', 'WARNUNG': '0', 'BILD': '0'})
+        self.assertNotIn('*/ x', target.read_text())
+        doc.edit(dialog, objtree.delete(dialog.state, 1))
+        doc.save()                                               # carried along now
+        self.assertEqual(defined(), {'HAUPT2': '0', 'NEU': '2', 'LEISTE': '1', 'WARNUNG': '0', 'BILD': '0'})
+
+    def test_save_as_takes_the_names_along(self):
+        doc = document()
+        doc.path.with_suffix('.rso').write_bytes(name_files()['rso'])
+        doc = Document(doc.path)
+        target = common.write(b'').with_name('ä neu.rsc')
+        doc.save(target)
+        doc.write_header(target.with_suffix('.h'))
+        self.assertEqual(Document(target).trees[0].name, 'DIALOG')
+
+
 if __name__ == '__main__':
     unittest.main()

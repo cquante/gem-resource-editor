@@ -28,7 +28,7 @@ from document import Document, TedState, TreeElement
 from i18n import N_, tr
 from objtree import (Menu, ObjState, Source, TreeState, delete, extract, in_order, insert, is_menu, move, shape)
 from texteditors import CharMap, GemLineEdit
-from views import KEY, RenderedView
+from views import KEY, NameEdit, RenderedView
 
 HANDLE = 7                             # size of a resize handle on the screen
 ZOOMS = (1, 2, 3, 4, 6)
@@ -425,6 +425,10 @@ class ObjectEditor(QWidget):
         lay.addWidget(self.panel_title)
         form = QFormLayout()
         lay.addLayout(form)
+        self.name = NameEdit()
+        self.name.textEdited.connect(lambda text: self.change('name', name=text))
+        self.name.editingFinished.connect(self._check_name)
+        form.addRow(tr('Name'), self.name)
         self.type_box = QComboBox()
         self.type_box.activated.connect(lambda _: self.change(type=self.type_box.currentData()))
         form.addRow(tr('Typ'), self.type_box)
@@ -634,11 +638,12 @@ class ObjectEditor(QWidget):
             w.setEnabled(on)
 
     def _panel_widgets(self) -> list[QWidget]:
-        return [self.type_box, self.text_row, self.open_button, self.spec_box, self.threed,
+        return [self.name, self.type_box, self.text_row, self.open_button, self.spec_box, self.threed,
                 *(s for pair in self.coords.values() for s in pair), *self.flag_boxes.values(), *self.state_boxes.values()]
 
     def _fill_panel(self, o: rsc.Object, s: ObjState):
         self.panel_title.setText(f'<b>{tr("Objekt {n}", n=s.obj)}</b>' + (f' · {s.name}' if s.name else ''))
+        self.name.show_name(s.name, self.doc.name_limit)
         group = next((g for g in TYPE_GROUPS if s.type in g), (s.type,))
         self.type_box.clear()
         for t in group:
@@ -694,6 +699,11 @@ class ObjectEditor(QWidget):
             self.status.emit(tr('Das Zeichen „{c}“ gibt es im Atari-Zeichensatz nicht', c=e))
             self._show_object()
             return None
+
+    def _check_name(self):
+        name = self.name.text()
+        if name and self.doc.uses_of_name(name) > 1:
+            self.status.emit(tr('Den Namen „{name}“ gibt es mehrfach', name=name))
 
     def _set_text(self, text: str):
         raw = self._raw(text)

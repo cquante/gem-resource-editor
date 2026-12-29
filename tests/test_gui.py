@@ -439,6 +439,43 @@ class Gui(unittest.TestCase):
         for kind, _ in editor.create.KINDS:
             w.open_key(('category', kind))
 
+    def test_names(self):
+        w = self.w
+        w.open_key(('string', 1), keep=True)
+        w.tree.setFocus()
+        w.rename_current()
+        app.processEvents()
+        field = w.tree.viewport().findChild(objecteditor.NameEdit)
+        QTest.keyClicks(field, 'mein-text')                              # the minus is not accepted
+        QTest.keyClick(field, Qt.Key.Key_Return)
+        app.processEvents()
+        self.assertEqual(w.current_element().name, 'meintext')
+        self.assertEqual(w.nodes['string', 1].text(0), 'meintext ●')
+        w.undo()
+        self.assertEqual(w.current_element().name, '')
+        w.redo()
+        w.open_key(('dialog', 0))
+        ed = w.tabs.currentWidget()
+        ed.select(5)                                                     # the icon takes its name from the object
+        ed.name.setText('')
+        QTest.keyClicks(ed.name, 'BILDCHEN')
+        self.assertEqual(ed.state.get(5).name, 'BILDCHEN')
+        self.assertIn('BILDCHEN', w.nodes['icon', 0].text(0))
+        self.assertIn('BILDCHEN', ed.nodes[5].text(0))
+        w.open_key(('icon', 0))
+        w.tree.setFocus()
+        w.rename_current()
+        self.assertTrue(w.save())
+        target = w.doc.path.with_suffix('.h')
+        ask = editor.QFileDialog.getSaveFileName
+        editor.QFileDialog.getSaveFileName = lambda *a: (str(target), '')
+        try:
+            w.write_header()
+        finally:
+            editor.QFileDialog.getSaveFileName = ask
+        self.assertRegex(target.read_text(), r'#define BILDCHEN +5 ')
+        self.assertRegex(target.read_text(), r'#define meintext +1 ')
+
     def test_new_file(self):
         w = self.w
         w.new_file()

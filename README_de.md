@@ -23,11 +23,12 @@ und Mauszeiger so, wie das AES von EmuTOS sie auf den Bildschirm bringt.
 | Menüs, Dialoge | ja | Lage, Größe, Flags, Status, Farben, Texte |
 
 Dialoge, Menüs, Alerts, Strings und Bilder lassen sich anlegen, duplizieren und löschen, ebenso die Objekte in
-Dialogen und Menüs. Auch ganz neue Dateien sind möglich. Namen für neue Elemente und Header-Dateien kann der Editor
-noch nicht erzeugen.
+Dialogen und Menüs. Auch ganz neue Dateien sind möglich. Namen lassen sich vergeben und C-Header-Dateien
+schreiben.
 
 Unterstützt werden das Atari-Format (Big-Endian), PC-GEM (Little-Endian), das große Format mit 32-Bit-Offsets und
-die Farb-Icon-Erweiterung. Namensdateien (`.HRD`, `.DEF`, `.RSD`, `.DFN`, `.RSO`, `.RSM`) neben der RSC werden gelesen.
+die Farb-Icon-Erweiterung. Namensdateien (`.HRD`, `.DEF`, `.RSD`, `.DFN`, `.RSO`) neben der RSC werden gelesen
+und geschrieben, `.RSM` nur gelesen.
 
 ## Voraussetzungen und Start
 
@@ -105,7 +106,18 @@ Menüs hinzu, Kästen und Positionen passen sich an. Das erste Menü gehört dem
 Programme sprechen Objekte über ihre Nummer an. In Dialogen kommen neue Objekte deshalb ans Ende, und nur Löschen oder
 Neunummerieren auf Wunsch ändert bestehende Nummern. Menüs sind immer der Reihe nach nummeriert. Der Editor meldet, wie
 viele Objekte betroffen sind. Beim Speichern führt er die Namen in HRD-, DEF-, RSD-, DFN- und RSO-Dateien nach (mit
-`.bak`-Kopie). RSM-Dateien passt er nicht an, und Header-Dateien für C und Ähnliches sind neu zu erzeugen.
+`.bak`-Kopie). RSM-Dateien passt er nicht an.
+
+### Namen und Header-Dateien
+
+F2 benennt das im Baum gewählte Element oder das in einem Dialog gewählte Objekt (rechts, „Name“). Bilder und TEDINFOs
+heißen wie das Objekt, das sie zeigt. Erlaubt sind Buchstaben, Ziffern und `_`; wie lang ein Name sein darf, hängt von der
+Namensdatei ab: 8 Zeichen in DEF, RSD und DFN, 16 in HRD, mehr in RSO. Neue und geänderte Namen kommen beim Speichern in
+die vorhandenen Namensdateien; gibt es keine (oder nur eine RSM-Datei), entsteht eine HRD-Datei.
+
+„Datei → Header-Datei schreiben …“ schreibt `#define`-Zeilen mit den Nummern von allem, was einen Namen hat. Ein vom
+Editor geschriebener Header neben der Resource wird bei jedem Speichern erneuert. Header anderer Programme bleiben
+unberührt.
 
 ### Texte
 
@@ -144,7 +156,8 @@ Qt läuft ohne Fenster, und die Einstellungen des Editors bleiben unberührt.
 | `src/objecteditor.py` | Editor für Dialoge und Menüs |
 | `src/create.py` | leere Dateien, neue und kopierte Elemente |
 | `src/objtree.py` | Aufbau der Objektbäume: Anlegen, Löschen, Umordnen, Menüs |
-| `src/namefiles.py` | führt Objektnummern in Namensdateien nach |
+| `src/namefiles.py` | hält Namensdateien aktuell |
+| `src/header.py` | C-Header-Dateien |
 | `src/texteditors.py` | Editoren für Strings, Alerts und TEDINFOs |
 | `src/views.py`, `src/theme.py` | Übersichten; Symbole, GEM-Schrift und Zeichenhilfen |
 | `src/rsc.py` | Parser für RSC- und Namensdateien |

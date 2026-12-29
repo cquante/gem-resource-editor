@@ -146,7 +146,10 @@ def check_elements(path: str) -> str:
             else:
                 for e in rnd.sample(els, min(12, len(els) // 2)):
                     doc.delete(e)
-            moves = doc.moves()
+            for i, e in enumerate(rnd.sample(els, min(5, len(els)))):
+                if e.nameable and not e.gone:
+                    doc.rename(e, f'N{what[0]}{i}'.replace('ö', 'o'))
+            moves, changed = doc.moves(), doc.numbered_names()[1]
             data = doc.build()
             doc._settle(doc.verify(data), data, moves)
             again = Document(path, data)
@@ -156,7 +159,7 @@ def check_elements(path: str) -> str:
             if [e.state for e in again.texts if e.kind != 'ted'] != [e.state for e in doc.texts if e.kind != 'ted']:
                 return f'Elemente, {what}: Texte stimmen nicht'
             for p in namefiles.siblings(Path(path)):
-                if p.suffix.lower() != '.rsm' and namefiles.patch(p, moves) is None and what == 'löschen':
+                if p.suffix.lower() != '.rsm' and namefiles.patch(p, moves, changed) is None:
                     try:
                         rsc.parse_names(p)
                     except rsc.RscError:

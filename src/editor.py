@@ -25,6 +25,7 @@ from PyQt6.QtWidgets import (QApplication, QDockWidget, QFileDialog, QLabel, QMa
 import alerts
 import create
 import dialogs
+import header
 import i18n
 import objdraw
 import objinfo
@@ -37,10 +38,10 @@ from imageeditor import ImageEditor
 from objecteditor import ObjectEditor
 from palettes import PALETTES
 from texteditors import EDITORS, TextEditor
-from views import KEY, CategoryView, ErrorView, GoneView, FileOverview
+from views import KEY, CategoryView, ErrorView, FileOverview, GoneView, NameDelegate
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.5'
+VERSION = '0.6'
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
               ('cursor', N_('Mauszeiger')))
@@ -79,6 +80,8 @@ class MainWindow(QMainWindow):
         a.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         a.triggered.connect(lambda: self._delete_node())
         self.tree.addAction(a)
+        self.tree.setItemDelegate(NameDelegate(self.tree, lambda key: self.element(key), lambda: self.doc.name_limit, self._rename))
+        self.tree.setEditTriggers(QTreeWidget.EditTrigger.NoEditTriggers)
         self.tree_dock = QDockWidget(tr('Resource'))
         self.tree_dock.setObjectName('tree')
         self.tree_dock.setWidget(self.tree)
@@ -166,6 +169,7 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         self.a_save = act(m, 'document-save', N_('Speichern'), self.save, SK.Save)
         self.a_save_as = act(m, 'document-save-as', N_('Speichern unter …'), self.save_as, 'Ctrl+Shift+S')
+        self.a_header = act(m, 'document-export', N_('Header-Datei schreiben …'), self.write_header)
         m.addSeparator()
         act(m, '', N_('Beenden'), self.close, 'Ctrl+Q')
         m = self.menuBar().addMenu(tr('&Bearbeiten'))
@@ -177,6 +181,7 @@ class MainWindow(QMainWindow):
         self.new_menu = m.addMenu(tr('Neues Element'))
         for kind, text in create.KINDS:
             self.new_menu.addAction(tr(text), lambda k=kind: self.create(k))
+        self.a_rename = act(m, '', N_('Umbenennen'), self.rename_current, 'F2')
         self.a_copy = act(m, 'edit-copy', N_('Element duplizieren'), self.copy_element)
         self.a_delete = act(m, 'edit-delete', N_('Element löschen'), self.delete_element)
         self.image_menu = self.menuBar().addMenu(tr('B&ild'))
@@ -306,7 +311,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, tr(APP_NAME), tr('Speichern nicht möglich:\n{e}', e=e))
             return False
         if self.doc.name_notes:
-            QMessageBox.warning(self, tr(APP_NAME), '\n'.join(self.doc.name_notes))
+            QMessageBox.warning(self, tr(APP_NAME), '\n'.join(self.doc.name_notes[:12]))
         text = tr('{name} gespeichert', name=self.doc.path.name)
         self.statusBar().showMessage(text + (tr(', Original gesichert als {bak}', bak=backup.name) if backup else ''), 8000)
         return True
@@ -401,6 +406,7 @@ class MainWindow(QMainWindow):
             m.addAction(tr('Änderungen verwerfen'), lambda: self.doc.revert(el)).setEnabled(
                 el.modified and el.saved is not None)
             m.addSeparator()
+            m.addAction(tr('Umbenennen'), lambda: self.rename_element(el)).setEnabled(not el.gone)
             m.addAction(tr('Duplizieren'), lambda: self.copy_element(el)).setEnabled(create.can_copy(el))
             if el.gone:
                 m.addAction(tr('Wiederherstellen'), lambda: self.doc.restore(el))
@@ -665,8 +671,9 @@ class MainWindow(QMainWindow):
         """Elements come and go; TEDINFOs do so with the objects showing them, and are named after them."""
         if self._elements() != self._signature:
             self._rebuild()
-        for key, title in self.keys_of('ted'):
-            self.nodes[key].setData(0, KEY + 1, title)
+        for cat in ('ted', *IMAGE_KINDS):                      # named after objects
+            for key, title in self.keys_of(cat):
+                self.nodes[key].setData(0, KEY + 1, title)
 
     def _replace_tab(self, key: tuple):
         """Editor against notice of deletion and vice versa."""
@@ -725,6 +732,53 @@ class MainWindow(QMainWindow):
         else:
             self.doc.delete(el)
 
+    def rename_current(self):
+        """F2: the selected object in a dialog or menu, otherwise the element."""
+        w = self.tabs.currentWidget()
+        if isinstance(w, ObjectEditor) and not self.tree.hasFocus():
+            self.dock_actions['props'].setChecked(True)
+            w.name.setFocus()
+            w.name.selectAll()
+        else:
+            self.rename_element(self.current_element())
+
+    def rename_element(self, el):
+        if el is None or el.gone or el.state is None:
+            return
+        if not el.nameable:
+            self.statusBar().showMessage(tr('Heißt wie das Objekt, das es zeigt; der Name gehört dorthin.'), 8000)
+            return
+        it = self.nodes[el.kind, el.index]
+        it.setFlags(it.flags() | Qt.ItemFlag.ItemIsEditable)
+        self.tree.scrollToItem(it)
+        self.tree.editItem(it, 0)
+
+    def _rename(self, el, name: str):
+        self.doc.rename(el, name)
+        if name and self.doc.uses_of_name(name) > 1:
+            self.statusBar().showMessage(tr('Den Namen „{name}“ gibt es mehrfach', name=name), 8000)
+
+    def write_header(self):
+        """The numbers have to match the file, therefore save first."""
+        if self.doc.modified or self.doc.untitled:
+            B = QMessageBox.StandardButton
+            if QMessageBox.question(self, tr(APP_NAME), tr('Die Header-Datei muss zur gespeicherten Datei passen. Jetzt speichern?'),
+                                    B.Save | B.Cancel, B.Save) != B.Save or not self.save():
+                return
+        path = self.doc.path
+        start = header.find(path) or path.with_suffix('.H' if path.suffix.isupper() else '.h')
+        name, _ = QFileDialog.getSaveFileName(self, tr('Header-Datei schreiben'), str(start), tr('C-Header (*.h *.H);;Alle Dateien (*)'))
+        if not name:
+            return
+        try:
+            problems = self.doc.write_header(name)
+        except OSError as e:
+            QMessageBox.critical(self, tr(APP_NAME), tr('Speichern nicht möglich:\n{e}', e=e))
+            return
+        if problems:
+            QMessageBox.warning(self, tr(APP_NAME), '\n'.join(problems[:12]))
+        self.statusBar().showMessage(tr('{name} geschrieben', name=Path(name).name), 8000)
+
     def _delete_node(self):
         it = self.tree.currentItem()
         self.delete_element(self.element(it.data(0, KEY)) if it is not None else None)
@@ -733,6 +787,8 @@ class MainWindow(QMainWindow):
         el = self.current_element()
         self.a_save.setEnabled(self.doc is not None and (self.doc.modified or self.doc.untitled))
         self.new_menu.setEnabled(self.doc is not None)
+        self.a_header.setEnabled(self.doc is not None)
+        self.a_rename.setEnabled(bool(el and not el.gone and el.state is not None))
         self.a_copy.setEnabled(bool(el and create.can_copy(el)))
         self.a_delete.setEnabled(bool(el and not el.gone))
         self.a_save_as.setEnabled(self.doc is not None)

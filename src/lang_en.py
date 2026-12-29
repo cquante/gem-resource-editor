@@ -718,4 +718,18 @@ EN = {
     'Löschen nicht möglich. {why}': 'Cannot be deleted. {why}',
     'Wird beim Speichern gelöscht. Bis dahin lässt es sich wiederherstellen.': 'Will be deleted when saving. Until then it can be restored.',
     'Was danach kommt, bekommt eine kleinere Nummer. Programme sprechen Elemente über die Nummer an: Header-Datei neu erzeugen und Programm neu übersetzen.': 'Everything after it gets a lower number. Programs address elements by number: regenerate the header file and recompile the program.',
+    # Names and header files
+    'kein Name': 'no name',
+    'Buchstaben, Ziffern und _, höchstens {n} Zeichen': 'Letters, digits and _, at most {n} characters',
+    'Den Namen „{name}“ gibt es mehrfach': 'The name “{name}” is used more than once',
+    'Header-Datei schreiben …': 'Write header file …',
+    'Umbenennen': 'Rename',
+    'Heißt wie das Objekt, das es zeigt; der Name gehört dorthin.': 'Named after the object showing it; set the name there.',
+    'Die Header-Datei muss zur gespeicherten Datei passen. Jetzt speichern?': 'The header file has to match the saved file. Save now?',
+    'Header-Datei schreiben': 'Write header file',
+    'C-Header (*.h *.H);;Alle Dateien (*)': 'C header (*.h *.H);;All files (*)',
+    '{name} geschrieben': '{name} written',
+    'Header: „{name}“ ist in C kein zulässiger Name': 'Header: “{name}” is not a valid name in C',
+    'Header: „{name}“ ist mehrfach mit verschiedenen Nummern vergeben': 'Header: “{name}” is used more than once with different numbers',
+    '{file}: Namen auf {n} Zeichen gekürzt: {list}': '{file}: names shortened to {n} characters: {list}',
 }

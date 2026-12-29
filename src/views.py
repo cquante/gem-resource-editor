@@ -4,13 +4,14 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QRect, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QPainter
-from PyQt6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QLabel, QListView, QListWidget,
-                             QListWidgetItem, QPushButton, QSizePolicy, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem,
-                             QToolTip, QVBoxLayout, QWidget)
+from PyQt6.QtCore import QRect, QRectF, QRegularExpression, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QPainter, QRegularExpressionValidator
+from PyQt6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListView,
+                             QListWidget, QListWidgetItem, QPushButton, QSizePolicy, QSplitter, QStackedWidget,
+                             QStyledItemDelegate, QTableWidget, QTableWidgetItem, QToolTip, QVBoxLayout, QWidget)
 
 import filemap
+import header
 import render
 import rsc
 import theme
@@ -331,6 +332,43 @@ class RenderedView(QWidget):
         at = self._at(event)
         if at and self.r.hit is not None and self.r.hit(*at) is not None:
             self.clicked.emit(self.r.hit(*at))
+
+
+class NameEdit(QLineEdit):
+    """Input for a name that can be used in C and fits into the name file."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setValidator(QRegularExpressionValidator(QRegularExpression(f'({header.NAME})?'), self))
+        self.setPlaceholderText(tr('kein Name'))
+
+    def show_name(self, name: str, limit: int):
+        self.setMaxLength(max(limit, len(name)))
+        self.setToolTip(tr('Buchstaben, Ziffern und _, höchstens {n} Zeichen', n=limit))
+        if self.text() != name:
+            self.setText(name)
+
+
+class NameDelegate(QStyledItemDelegate):
+    """Names the elements right in the tree; the item shows more than the name (number, text, mark)."""
+
+    def __init__(self, parent, element, limit, rename):
+        """element: key -> element; limit: () -> room for a name; rename: (element, name)."""
+        super().__init__(parent)
+        self.element, self.limit, self.rename = element, limit, rename
+
+    def createEditor(self, parent, option, index):
+        return NameEdit(parent)
+
+    def setEditorData(self, editor, index):
+        el = self.element(index.data(KEY))
+        editor.show_name(el.name if el else '', self.limit())
+        editor.selectAll()
+
+    def setModelData(self, editor, model, index):
+        el = self.element(index.data(KEY))
+        if el is not None:
+            self.rename(el, editor.text())
 
 
 class GoneView(QWidget):
