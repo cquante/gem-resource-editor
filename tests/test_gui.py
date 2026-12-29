@@ -10,6 +10,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 import editor
+import objecteditor
 import texteditors
 import theme
 from document import Document
@@ -340,12 +341,92 @@ class Gui(unittest.TestCase):
         self.assertIn('●', self.w.nodes['dialog', 0].text(0))
         state = el.state
         self.assertTrue(self.w.save())
-        self.assertEqual(Document(self.w.doc.path).of_kind('dialog')[0].state, state)
+        self.assertEqual(common.plain(Document(self.w.doc.path).of_kind('dialog')[0].state), common.plain(state))
         ed.select(button.obj)
         ed.text.textEdited.emit('Nochmal')
         self.assertEqual(ed.objects()[button.obj].text, b'Nochmal')
         for key in editor.objdraw.SCREEN_MODES:
             self.w.set_screen(key)
+
+    def test_add_and_delete_objects(self):
+        self.w.open_key(('dialog', 0))
+        app.processEvents()
+        ed, doc = self.w.tabs.currentWidget(), self.w.doc
+        el, teds = ed.element, len(doc.of_kind('ted'))
+        count = len(el.state.objects)
+        for entry in objecteditor.NEW_TYPES:
+            if entry:
+                ed.select(0)
+                ed.add(objecteditor.new_object(entry[0], doc))
+                self.assertEqual((ed.current, el.state.get(ed.current).type), (len(el.state.objects) - 1, entry[0]))
+        self.assertEqual(len(doc.of_kind('ted')), teds + 3)
+        self.assertEqual(len([k for k in self.w.nodes if k[0] == 'ted']), teds + 3)
+        ed.select(0)
+        for kind, typ, _ in objecteditor.IMAGE_OBJECTS:
+            ed.add_image(typ, doc.of_kind(kind)[0])
+            ed.select_parent()
+        ed.select(2)                                                    # the G_FTEXT
+        ed.duplicate()
+        copy = el.state.get(ed.current)
+        self.assertIsNot(copy.ref, el.state.get(2).ref)
+        self.assertEqual(copy.ref.state, el.state.get(2).ref.state)
+        ed.activate(ed.current)
+        self.assertEqual(self.w.tabs.currentWidget().element, copy.ref)
+        self.w.open_key(('dialog', 0))
+        ed.canvas.setFocus()
+        QTest.keyClick(ed.canvas, Qt.Key.Key_Delete)                     # its tab goes with it
+        self.assertNotIn(('ted', copy.ref.index), self.w.tabs_by_key)
+        box = next(o.obj for o in el.state.objects if o.type == 25)
+        button = next(o for o in el.state.objects if o.text == b'OK')
+        ed.outline.drop(ed.nodes[button.obj], ed.nodes[box], 0)
+        self.assertEqual(el.state.parent(button.obj), box)
+        self.assertEqual((el.state.get(button.obj).x, el.state.get(button.obj).y), (27, 9))     # stays in place
+        ed.select(1)
+        QTest.keyClick(ed.outline, Qt.Key.Key_Down, Qt.KeyboardModifier.ControlModifier)
+        self.assertEqual(el.state.get(0).children[:2], (2, 1))
+        self.assertNotIn('Header', ed.notes.text())
+        numbers = ed.state
+        doc.edit(el, objecteditor.delete(ed.state, 8))
+        self.assertRegex(ed.notes.text(), r'\b1 Objekte')                # nothing else in the file is renumbered
+        self.w.undo()
+        self.assertEqual(ed.state, numbers)
+        QTest.keyClick(ed.outline, Qt.Key.Key_Delete)
+        self.assertIn('Header', ed.notes.text())
+        state = el.state
+        self.assertTrue(self.w.save())
+        self.assertEqual(common.plain(Document(doc.path).of_kind('dialog')[0].state), common.plain(state))
+        while el.undo:
+            self.w.undo()
+        self.assertEqual(len(el.state.objects), count)
+        self.assertTrue(self.w.save())
+        self.assertEqual(len(Document(doc.path).of_kind('ted')), teds)
+
+    def test_menu_structure(self):
+        self.w.open_key(('menu', 1))
+        app.processEvents()
+        ed = self.w.tabs.currentWidget()
+        find = lambda text: next(o.obj for o in ed.state.objects if o.text == text)
+        ed.select(find(b'  Info...'))                                    # belongs to the AES
+        self.assertFalse(ed.a_delete.isEnabled())
+        ed.select(find(b'  Open'))
+        ed.add_entry(b'  Save as a long name')
+        ed.add_entry(None)
+        ed.select(find(b'  Quit'))
+        self.assertEqual(ed.state.get(ed.current).y, 3)
+        ed.shift(-1)
+        self.assertEqual(ed.state.get(ed.current).y, 2)
+        ed.add_title()
+        new = ed.state.get(ed.current)
+        self.assertEqual((new.type, new.x), (32, 12))
+        ed.shift(-1)
+        self.assertEqual([ed.state.get(t).text for t in ed.menu().titles], [b' Desk ', new.text, b' File '])
+        state = ed.state
+        self.assertTrue(self.w.save())
+        self.assertEqual(common.plain(Document(self.w.doc.path).of_kind('menu')[0].state), common.plain(state))
+        ed.delete()
+        self.assertEqual([ed.state.get(t).text for t in ed.menu().titles], [b' Desk ', b' File '])
+        self.assertEqual(ed.state.get(ed.menu().titles[1]).x, 6)
+        self.assertTrue(self.w.save())
 
     def test_menu_editor(self):
         self.w.open_key(('menu', 1))

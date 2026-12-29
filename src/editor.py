@@ -39,7 +39,7 @@ from texteditors import EDITORS, TextEditor
 from views import KEY, CategoryView, ErrorView, FileOverview
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.3'
+VERSION = '0.4'
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
               ('cursor', N_('Mauszeiger')))
@@ -283,6 +283,8 @@ class MainWindow(QMainWindow):
         except (OSError, writer.WriteError, rsc.RscError) as e:
             QMessageBox.critical(self, tr(APP_NAME), tr('Speichern nicht möglich:\n{e}', e=e))
             return False
+        if self.doc.name_notes:
+            QMessageBox.warning(self, tr(APP_NAME), '\n'.join(self.doc.name_notes))
         text = tr('{name} gespeichert', name=self.doc.path.name)
         self.statusBar().showMessage(text + (tr(', Original gesichert als {bak}', bak=backup.name) if backup else ''), 8000)
         return True
@@ -364,7 +366,8 @@ class MainWindow(QMainWindow):
             m.addSeparator()
             m.addAction(tr('Rückgängig'), lambda: self.doc.undo(el)).setEnabled(bool(el.undo))
             m.addAction(tr('Wiederholen'), lambda: self.doc.redo(el)).setEnabled(bool(el.redo))
-            m.addAction(tr('Änderungen verwerfen'), lambda: self.doc.revert(el)).setEnabled(el.modified)
+            m.addAction(tr('Änderungen verwerfen'), lambda: self.doc.revert(el)).setEnabled(
+                el.modified and el.saved is not None)
         m.exec(self.tree.viewport().mapToGlobal(pos))
 
     # ------------------------------------------------------------------ Tabs
@@ -443,12 +446,9 @@ class MainWindow(QMainWindow):
             return ed
         return ErrorView(self.tab_title(key), el.error or '')
 
-    def _open_item(self, target: rsc.Item | rsc.Object):
-        """Double click in the object list of a dialog: edit the image or TEDINFO."""
-        el = next((e for e in self.doc.images if any(i is target for i in e.items)), None) or next(
-            (e for e in self.doc.texts if any(o is target for o in e.objects)), None)
-        if el is not None:
-            self.open_key((el.kind, el.index), keep=True)
+    def _open_item(self, el: ImageElement | TextElement):
+        """Double click on an object of a dialog: edit its image or TEDINFO."""
+        self.open_key((el.kind, el.index), keep=True)
 
     def draw_tree(self, index: int):
         lay = dialogs.layout(self.doc.res.trees[index], self.screen_mode, self.doc.names)
@@ -586,6 +586,8 @@ class MainWindow(QMainWindow):
             w = self.tabs_by_key.get(key)
             if isinstance(w, (ImageEditor, TextEditor, ObjectEditor)):
                 w.reload()
+            if isinstance(el, TreeElement):
+                self._follow_teds()
         else:
             self._after_save()
         self._stale = True
@@ -593,6 +595,16 @@ class MainWindow(QMainWindow):
             self.show_overview()
         self._mark()
         self._update_actions()
+
+    def _follow_teds(self):
+        """TEDINFOs come and go with the objects showing them, and are named after them."""
+        teds = dict(self.keys_of('ted'))
+        if teds.keys() != {k for k in self.nodes if k[0] == 'ted'}:
+            for key in [k for k in self.tabs_by_key if k[0] == 'ted' and k not in teds]:
+                self._drop_tab(self.tabs.indexOf(self.tabs_by_key[key]))
+            self._after_save()
+        for key, title in teds.items():
+            self.nodes[key].setData(0, KEY + 1, title)
 
     def _after_save(self):
         opened = [k for k, it in self.nodes.items() if it.isExpanded()]
@@ -608,7 +620,7 @@ class MainWindow(QMainWindow):
         self.a_save_as.setEnabled(self.doc is not None)
         self.a_undo.setEnabled(bool(el and el.undo))
         self.a_redo.setEnabled(bool(el and el.redo))
-        self.a_revert.setEnabled(bool(el and el.modified))
+        self.a_revert.setEnabled(bool(el and el.modified and el.saved is not None))
 
     def undo(self):
         if self.current_element():
@@ -661,7 +673,7 @@ class MainWindow(QMainWindow):
             for a, name in self.icon_actions:
                 a.setIcon(theme.icon(name))
             for w in self.tabs_by_key.values():
-                if isinstance(w, ImageEditor):
+                if isinstance(w, (ImageEditor, ObjectEditor)):
                     w.refresh_icons()
 
     def dragEnterEvent(self, event):

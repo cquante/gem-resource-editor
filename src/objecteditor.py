@@ -10,9 +10,11 @@ to the node: every step goes straight to the element via Document.edit().
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from PyQt6.QtCore import QPoint, QRect, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter, QPen
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
+from PyQt6.QtGui import QAction, QColor, QKeySequence, QPainter, QPen
+from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
                              QMenu, QPushButton, QScrollArea, QSpinBox, QSplitter, QToolButton, QTreeWidget,
                              QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetAction)
 
@@ -22,8 +24,9 @@ import objinfo
 import palettes
 import rsc
 import theme
-from document import Document, ObjState, TreeElement, TreeState
+from document import Document, TedState, TreeElement
 from i18n import N_, tr
+from objtree import (Menu, ObjState, Source, TreeState, delete, extract, in_order, insert, is_menu, move, shape)
 from texteditors import CharMap, GemLineEdit
 from views import KEY, RenderedView
 
@@ -35,7 +38,36 @@ EDIT_TYPES = (29, 30)                  # G_FTEXT, G_FBOXTEXT
 FIXED_FLAGS = (rsc.INDIRECT, objdraw.LASTOB)                       # follow from the structure of the file
 FL3D = ((0, N_('ohne')), (0x0200, 'FL3DIND'), (0x0400, 'FL3DBAK'), (0x0600, 'FL3DACT'))
 
+CONTAINERS = (20, 25, 27)              # G_BOX, G_IBOX, G_BOXCHAR: new objects go inside, otherwise beside
+NEW_TYPES = ((28, N_('Text (G_STRING)')), (26, N_('Knopf (G_BUTTON)')), (29, N_('Eingabefeld (G_FTEXT)')),
+             (21, N_('Formatierter Text (G_TEXT)')), (22, N_('Text im Kasten (G_BOXTEXT)')), None,
+             (20, N_('Kasten (G_BOX)')), (25, N_('Unsichtbarer Kasten (G_IBOX)')), (27, N_('Kasten mit Zeichen (G_BOXCHAR)')))
+IMAGE_OBJECTS = (('image', 23, N_('Bild (G_IMAGE)')), ('icon', 31, N_('Icon (G_ICON)')), ('cicon', 33, N_('Farb-Icon (G_CICON)')))
+
 Geometry = tuple[int, int, int, int]
+
+
+def new_object(kind: int, doc: Document) -> ObjState:
+    """A new object with sensible defaults; its position is set when it is inserted."""
+    def ted(text: str, template: str = '', valid: str = '') -> object:
+        t, tm, v = (rsc.from_edit(s) for s in (text, template, valid))
+        return doc.new_ted(TedState(t, tm, v, font=3, fontid=0, just=0, color=0x1180, fontsize=0,
+                                    thickness=1 if kind == 22 else 0, txtlen=max(len(t), tm.count(b'_')) + 1, tmplen=len(tm) + 1))
+
+    text = tr('Neuer Text')
+    o = ObjState(0, kind, 0, 0, 0, 0, 0, len(text), 1)
+    changes = {
+        28: lambda: dict(text=rsc.from_edit(text)),
+        26: lambda: dict(text=rsc.from_edit(tr('Knopf')), w=10, flags=objdraw.SELECTABLE),
+        29: lambda: dict(ref=ted('', tr('Name: {field}', field='_' * 10), 'X' * 10), w=16, flags=objdraw.EDITABLE),
+        21: lambda: dict(ref=ted(text)),
+        22: lambda: dict(ref=ted(text), w=len(text) + 2),
+        20: lambda: dict(spec=0x00011100, w=12, h=4),
+        25: lambda: dict(spec=0x00001100, w=12, h=4),
+        27: lambda: dict(spec=ord('X') << 24 | 0x00011100, w=2),
+    }[kind]()
+    return replace(o, **changes)
+
 
 
 def encode(px: int, cell: int) -> int:
@@ -216,10 +248,40 @@ class ObjectCanvas(RenderedView):
             super().keyPressEvent(event)
 
 
+class Outline(QTreeWidget):
+    """The tree as a list; objects can be dragged to another place."""
+
+    moved = pyqtSignal(int, int, int)                # object, new parent, position there without the object itself
+
+    def __init__(self):
+        super().__init__()
+        self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+
+    def dropEvent(self, event):
+        """Only report the wish; the outline follows the state of the element."""
+        source, target = self.currentItem(), self.itemAt(event.position().toPoint())
+        where, P = self.dropIndicatorPosition(), QAbstractItemView.DropIndicatorPosition
+        event.setDropAction(Qt.DropAction.IgnoreAction)
+        event.accept()
+        if source is not None and target is not None and source is not target:
+            self.drop(source, target, 0 if where == P.OnItem else -1 if where == P.AboveItem else 1)
+
+    def drop(self, source: QTreeWidgetItem, target: QTreeWidgetItem, where: int):
+        """where: 0 into the target, -1 before it, 1 behind it."""
+        parent = target.parent()
+        if where == 0 or parent is None:
+            parent, pos = target, target.childCount() if where >= 0 else 0
+        else:
+            pos = parent.indexOfChild(target) + (where > 0)
+        if source.parent() is parent and parent.indexOfChild(source) < pos:
+            pos -= 1
+        self.moved.emit(source.data(0, KEY), parent.data(0, KEY), pos)
+
+
 class ObjectEditor(QWidget):
     pinned = pyqtSignal()                 # first change: keep the tab
     status = pyqtSignal(str)
-    opened = pyqtSignal(object)           # image block (Item) or object with a TEDINFO, for editing
+    opened = pyqtSignal(object)           # image or TEDINFO (element) to be edited
 
     def __init__(self, doc: Document, element: TreeElement, screen):
         """screen: function returning (screen mode, palette, 3D objects)."""
@@ -238,6 +300,7 @@ class ObjectEditor(QWidget):
         f.setBold(True)
         self.title.setFont(f)
         bar.addWidget(self.title, 1)
+        self._build_actions(bar)
         self.step_box = QComboBox()
         for key, text in STEPS:
             self.step_box.addItem(tr(text), key)
@@ -263,7 +326,8 @@ class ObjectEditor(QWidget):
         area.setAlignment(Qt.AlignmentFlag.AlignCenter)
         area.setFrameShape(QFrame.Shape.NoFrame)
         area.setMinimumHeight(180)
-        self.outline = QTreeWidget()
+        self.outline = Outline()
+        self.outline.moved.connect(self.move_to)
         self.outline.setHeaderLabels([tr('Objekt|Spalte'), tr('Inhalt'), tr('Position'), tr('Größe'), tr('Flags'),
                                       tr('Status'), 'ob_spec'])
         self.outline.setAlternatingRowColors(True)
@@ -271,7 +335,11 @@ class ObjectEditor(QWidget):
         self.outline.setExpandsOnDoubleClick(False)
         self.outline.currentItemChanged.connect(lambda it, _: it and not self._loading and self.select(it.data(0, KEY)))
         self.outline.itemDoubleClicked.connect(lambda it: self.activate(it.data(0, KEY)))
+        for w in (self.canvas, self.outline):
+            w.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            w.customContextMenuRequested.connect(lambda pos, w=w: self._context_menu(w, pos))
         split = QSplitter(Qt.Orientation.Vertical)
+        split.addActions(self.actions_)                        # shortcuts work here, not in the text fields beside it
         split.addWidget(area)
         split.addWidget(self.outline)
         split.setSizes([520, 260])
@@ -284,26 +352,68 @@ class ObjectEditor(QWidget):
 
         self.nodes: dict[int, QTreeWidgetItem] = {}
         self.parents: dict[int, int] = {}
-        self._build_outline()
+        self._shown: tuple | None = None             # structure the outline was built for
+        self._source: Source | None = None           # identity of the selected object while numbers change
         self.panels = {'props': self._build_panel()}
-        root = element.tree.root
-        self.current = root.obj if root is not None and root.tree == element.index else None
+        self.current = 0 if self.state.get(0) else None
         self.reload()
 
     # ------------------------------------------------------------------ Setup
 
+    def _build_actions(self, bar):
+        def action(icon: str, text: str, key, slot) -> QAction:
+            a = QAction(theme.icon(icon), text, self)
+            if key:
+                a.setShortcut(QKeySequence(key))
+                a.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+                a.setToolTip(f'{text} ({a.shortcut().toString(QKeySequence.SequenceFormat.NativeText)})')
+            a.triggered.connect(lambda: slot())
+            self.icons.append((a, icon))
+            return a
+
+        self.icons: list[tuple[QAction, str]] = []
+        self.add_menu = QMenu(tr('Hinzufügen'), self)
+        self.add_menu.aboutToShow.connect(self._fill_add_menu)
+        self.a_copy = action('edit-copy', tr('Duplizieren'), 'Ctrl+D', self.duplicate)
+        self.a_delete = action('edit-delete', tr('Löschen'), 'Del', self.delete)
+        self.a_up = action('go-up', tr('Weiter nach vorn in der Reihenfolge'), 'Ctrl+Up', lambda: self.shift(-1))
+        self.a_down = action('go-down', tr('Weiter nach hinten in der Reihenfolge'), 'Ctrl+Down', lambda: self.shift(1))
+        self.actions_ = [self.a_copy, self.a_delete, self.a_up, self.a_down]
+        self.a_order = QAction(tr('Nach Baumreihenfolge neu nummerieren'), self)
+        self.a_order.triggered.connect(lambda: self.restructure(in_order(self.state)))
+        self.add_button = QToolButton()
+        self.add_button.setIcon(theme.icon('list-add'))
+        self.add_button.setToolTip(tr('Objekt hinzufügen'))
+        self.add_button.setMenu(self.add_menu)
+        self.add_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        bar.addWidget(self.add_button)
+        for a in self.actions_:
+            b = QToolButton()
+            b.setDefaultAction(a)
+            bar.addWidget(b)
+        bar.addSpacing(8)
+
+    def refresh_icons(self):
+        """Follow a change between light and dark."""
+        self.add_button.setIcon(theme.icon('list-add'))
+        for a, name in self.icons:
+            a.setIcon(theme.icon(name))
+
     def _build_outline(self):
-        names = self.doc.names
-        todo = [(self.element.tree.root, self.outline.invisibleRootItem())]
+        self._shown = shape(self.state)
+        self.outline.clear()
+        self.nodes, self.parents = {}, {}
+        if self.state.get(0) is None:
+            return
+        todo = [(0, self.outline.invisibleRootItem())]
         while todo:
-            o, parent = todo.pop()
+            n, parent = todo.pop()
             it = QTreeWidgetItem(parent)
-            it.setData(0, KEY, o.obj)
-            it.setData(0, KEY + 1, names.objects.get((o.tree, o.obj), '') if names else '')
+            it.setData(0, KEY, n)
             it.setFont(1, theme.gem_font())
-            self.nodes[o.obj] = it
-            for c in reversed(o.children):
-                self.parents[c.obj] = o.obj
+            self.nodes[n] = it
+            for c in reversed(self.state.get(n).children):
+                self.parents[c] = n
                 todo.append((c, it))
         self.outline.expandAll()
 
@@ -440,12 +550,20 @@ class ObjectEditor(QWidget):
     def reload(self):
         """Show the state of the element."""
         self.title.setText(self.element.title)
+        if self._source is not None:                           # the same object as before, whatever its number is now
+            self.current = self.state.find(self._source)
+        if self.state.get(self.current) is None:
+            self.current = 0 if self.state.get(0) else None
+        if shape(self.state) != self._shown:
+            self._loading = True
+            self._build_outline()
+            self._loading = False
         objs = self.objects()
         for n, it in self.nodes.items():
             o = objs.get(n)
             if o is None:
                 continue
-            name = it.data(0, KEY + 1)
+            name = self.state.get(n).name
             for col, text in enumerate((f'{n} · {objinfo.type_name(o)}' + (f' · {name}' if name else ''), objinfo.content(o),
                                         objinfo.position(o), objinfo.size(o), objinfo.flag_names(o.flags),
                                         objinfo.state_names(o.state), objinfo.details(o))):
@@ -458,6 +576,10 @@ class ObjectEditor(QWidget):
         self.draw()
         self._show_object()
         notes = [tr('Fehler: {text}', text=self.element.error)] if self.element.error else []
+        changed = sum(tree == self.element.index for tree, _ in self.doc.moves())
+        if changed:
+            notes.append(tr('{n} Objekte bekommen beim Speichern eine andere Nummer oder entfallen. Programme sprechen '
+                            'Objekte über die Nummer an: Header-Datei neu erzeugen und Programm neu übersetzen.', n=changed))
         notes += check_tree(self.state, self.element.tree, self.element.kind, self.screen()[0])
         self.notes.setText('\n'.join('⚠ ' + n for n in notes))
         self.notes.setVisible(bool(notes))
@@ -482,16 +604,17 @@ class ObjectEditor(QWidget):
         if o is None:
             return
         self.select(obj)
-        if o.item is not None and o.item.kind != 'error':
-            self.opened.emit(o.item)
-        elif o.ted is not None:
-            self.opened.emit(o)
+        ref = self.state.get(obj).ref
+        if ref is not None:
+            self.opened.emit(ref)
         elif self.text_row.isVisibleTo(self.text_row.parentWidget()):
             self.text.setFocus()
             self.text.selectAll()
 
     def _show_object(self):
         o, s = self.objects().get(self.current), self.state.get(self.current) if self.current is not None else None
+        self._source = s.src if s is not None else None
+        self._update_actions()
         self._loading = True
         self.canvas.current = o.index if o else None
         self.canvas.fixed = o is not None and self.current not in self.parents
@@ -515,8 +638,7 @@ class ObjectEditor(QWidget):
                 *(s for pair in self.coords.values() for s in pair), *self.flag_boxes.values(), *self.state_boxes.values()]
 
     def _fill_panel(self, o: rsc.Object, s: ObjState):
-        name = self.nodes[s.obj].data(0, KEY + 1) if s.obj in self.nodes else ''
-        self.panel_title.setText(f'<b>{tr("Objekt {n}", n=s.obj)}</b>' + (f' · {name}' if name else ''))
+        self.panel_title.setText(f'<b>{tr("Objekt {n}", n=s.obj)}</b>' + (f' · {s.name}' if s.name else ''))
         group = next((g for g in TYPE_GROUPS if s.type in g), (s.type,))
         self.type_box.clear()
         for t in group:
@@ -651,3 +773,159 @@ class ObjectEditor(QWidget):
             self.set_geometry((x, y, max(1, w + dx * sx), max(1, h + dy * sy)), 'size')
         else:
             self.set_geometry((x + dx * sx, y + dy * sy, w, h), 'move')
+
+    # ------------------------------------------------------------------ Structure
+
+    def menu(self) -> Menu | None:
+        return Menu(self.state) if self.element.kind == 'menu' and is_menu(self.state) else None
+
+    def _locked(self, obj: int) -> bool:
+        """Objects with ob_spec behind another pointer (INDIRECT) are kept, they could not be restored."""
+        return any(self.state.get(n).flags & rsc.INDIRECT for n in self.state.subtree(obj))
+
+    def _update_actions(self):
+        n, state, menu = self.current, self.state, None
+        ok = self.element.regular and state.get(n) is not None
+        up = down = remove = copy = False
+        if ok and self.element.kind == 'menu':
+            menu = self.menu()
+            ok = menu is not None
+            if ok:
+                remove = menu.can_delete(n) and not self._locked(n)
+                copy = menu.can_insert(n) and menu.role(n)[0] == 'item' and state.get(n).text is not None
+                up, down = (menu.neighbor(n, d) is not None for d in (-1, 1))
+        elif ok and n:
+            siblings = state.get(state.parent(n)).children
+            remove = copy = not self._locked(n)
+            up, down = n != siblings[0], n != siblings[-1]
+        self.add_button.setEnabled(ok)
+        self.a_order.setEnabled(ok and self.element.kind != 'menu')
+        for a, on in zip(self.actions_, (copy, remove, up, down)):
+            a.setEnabled(on)
+        drag = self.element.regular and self.element.kind != 'menu'
+        self.outline.setDragEnabled(drag)
+        self.outline.setAcceptDrops(drag)
+        if not self.element.regular:
+            self.add_button.setToolTip(tr('Die Objekte dieses Baums liegen nicht zusammenhängend in der Datei; '
+                                          'sie lassen sich nur einzeln ändern.'))
+
+    def _fill_add_menu(self):
+        m = self.add_menu
+        m.clear()
+        if self.element.kind == 'menu':
+            menu = self.menu()
+            inside = menu is not None and menu.can_insert(self.current)
+            m.addAction(tr('Menüeintrag'), lambda: self.add_entry(rsc.from_edit('  ' + tr('Neuer Eintrag')))).setEnabled(inside)
+            m.addAction(tr('Trennlinie'), lambda: self.add_entry(None)).setEnabled(inside)
+            m.addSeparator()
+            m.addAction(tr('Menü'), self.add_title).setEnabled(menu is not None)
+            return
+        for entry in NEW_TYPES:
+            if entry is None:
+                m.addSeparator()
+            else:
+                m.addAction(tr(entry[1]), lambda t=entry[0]: self.add(new_object(t, self.doc)))
+        m.addSeparator()
+        for kind, typ, text in IMAGE_OBJECTS:
+            images = [e for e in self.doc.of_kind(kind) if e.state is not None]
+            sub = m.addMenu(tr(text))
+            sub.setEnabled(bool(images))
+            for e in images:
+                sub.addAction(e.title, lambda e=e, t=typ: self.add_image(t, e))
+
+    def _context_menu(self, widget, pos: QPoint):
+        if widget is self.canvas:
+            at = self.canvas.r and self.canvas.r.hit and self.canvas.r.hit(
+                pos.x() // self.canvas.zoom, pos.y() // (self.canvas.zoom * self.canvas.aspect))
+            if at is not None:
+                self.select(self._number(at))
+        m = QMenu(self)
+        if self.add_button.isEnabled():
+            m.addMenu(self.add_menu)
+        m.addActions(self.actions_)
+        if self.element.kind != 'menu':
+            m.addSeparator()
+            m.addAction(self.a_order)
+        m.exec((widget.viewport() if widget is self.outline else widget).mapToGlobal(pos))
+
+    def restructure(self, state: TreeState, select: Source | None = None):
+        """One undo step; the selection stays on its object or goes to `select`."""
+        if state == self.state:
+            return
+        self.pinned.emit()
+        if select is not None:
+            self._source = select
+        self.doc.edit(self.element, state)
+
+    def add(self, new: ObjState):
+        """Into the selected box, or below the selected object next to it."""
+        state, cur = self.state, self.state.get(self.current) or self.state.get(0)
+        if cur.type in CONTAINERS or cur.obj == 0:
+            parent, x, y, pos = cur.obj, 1, 1, None
+        else:
+            parent = state.parent(cur.obj)
+            x, y = cur.x, cur.y & 0xFF00 | min(255, (cur.y & 0xFF) + max(1, cur.h & 0xFF))
+            pos = state.get(parent).children.index(cur.obj) + 1
+        self.restructure(insert(state, parent, [replace(new, x=x, y=y)], pos), new.src)
+
+    def add_image(self, typ: int, el):
+        font = self.screen()[0].font
+        w, h = el.state.w, el.state.h + (0 if typ == 23 else 8)                # icons have a line of text below
+        self.add(ObjState(0, typ, 0, 0, 0, 0, 0, encode(w, font.width), encode(h, font.height), ref=el))
+
+    def add_entry(self, text: bytes | None):
+        self.restructure(*self.menu().add_item(self.current, text))
+
+    def add_title(self):
+        self.restructure(*self.menu().add_title(self.current, rsc.from_edit(' ' + tr('Menü') + ' '),
+                                                rsc.from_edit('  ' + tr('Neuer Eintrag'))))
+
+    def duplicate(self):
+        state, n = self.state, self.current
+        if self.element.kind == 'menu':
+            self.add_entry(state.get(n).text)
+            return
+        new = [replace(o, ref=self.doc.new_ted(o.ref.state)) if getattr(o.ref, 'kind', '') == 'ted' else o
+               for o in extract(state, n)]                     # every field needs a TEDINFO of its own
+        o, parent = new[0], state.parent(n)
+        new[0] = replace(o, y=o.y & 0xFF00 | min(255, (o.y & 0xFF) + max(1, o.h & 0xFF)))
+        self.restructure(insert(state, parent, new, state.get(parent).children.index(n) + 1), new[0].src)
+
+    def delete(self):
+        state, n = self.state, self.current
+        if self.element.kind == 'menu':
+            menu = self.menu()
+            near = menu.neighbor(n, 1)
+            near = menu.neighbor(n, -1) if near is None else near
+            self.restructure(menu.delete(n), state.get(near).src if near is not None else None)
+        else:
+            self.restructure(delete(state, n), state.get(state.parent(n)).src)
+
+    def shift(self, step: int):
+        """Change places with the neighbor: drawing order in dialogs, position in menus."""
+        n = self.current
+        if self.element.kind == 'menu':
+            self.restructure(self.menu().swap(n, step))
+        else:
+            parent = self.state.parent(n)
+            self.restructure(move(self.state, n, parent, self.state.get(parent).children.index(n) + step))
+
+    def _origin(self, obj: int) -> tuple[int, int]:
+        x = y = 0
+        while obj is not None:
+            g = self.geometry_of(obj)
+            x, y, obj = x + g[0], y + g[1], self.parents.get(obj)
+        return x, y
+
+    def move_to(self, obj: int, parent: int, pos: int):
+        """Into another box or to another place in the order; on the screen the object stays where it is."""
+        old = self.state.parent(obj)
+        if old is None or parent in self.state.subtree(obj):
+            return
+        state = move(self.state, obj, parent, pos)
+        if parent != old:
+            font, (ax, ay), (bx, by) = self.screen()[0].font, self._origin(old), self._origin(parent)
+            x, y = self.geometry_of(obj)[:2]
+            if (ax, ay) != (bx, by):
+                state = state.with_obj(obj, x=encode(x + ax - bx, font.width), y=encode(y + ay - by, font.height))
+        self.restructure(state)

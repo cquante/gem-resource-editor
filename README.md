@@ -22,7 +22,8 @@ and mouse cursors the way the AES of EmuTOS puts them on the screen.
 | Strings, alerts, TEDINFOs | yes | yes |
 | Menus, dialogs | yes | position, size, flags, state, colors, texts |
 
-Elements and objects cannot be added, deleted or rearranged yet.
+Objects of dialogs and menus can be added, deleted and rearranged; whole trees,
+images and free strings cannot be added or deleted yet.
 
 Supported: the Atari format (big-endian), PC GEM (little-endian), the large format with 32-bit offsets and the
 color icon extension. Name files (`.HRD`, `.DEF`, `.RSD`, `.DFN`, `.RSO`, `.RSM`) next to the RSC are read.
@@ -84,6 +85,16 @@ Esc selects the parent. Positions snap to characters, half characters or pixels.
 position, flags, state, 3D kind and the look of boxes. A double click opens the image or TEDINFO of an object.
 Hints below point out objects that cannot be clicked or a dialog that cannot be left.
 
+The buttons above the drawing (or the context menu) add, duplicate (Ctrl+D) and delete (Del) objects and change their
+order (Ctrl+Up, Ctrl+Down). In the list of a dialog, objects can also be dragged into another box; they stay in place
+on the screen. In menus, entries, separators and whole menus are added, and boxes and positions adjust themselves. The
+first menu belongs to the AES and keeps its structure.
+
+Programs address objects by number. In dialogs new objects are therefore appended at the end, and only deleting or
+renumbering on request changes existing numbers. Menus are always numbered in order. The editor reports how many
+objects are affected. When saving, it carries the names in HRD, DEF, RSD, DFN and RSO files along (with a `.bak` copy).
+RSM files are not adapted, and header files for C and the like have to be generated anew.
+
 ### Texts
 
 All fields work in the Atari character set, including control characters; the table on the right inserts any
@@ -120,6 +131,8 @@ Qt runs without a window, and the editor's settings are left untouched.
 | `src/writer.py` | writing changes into the RSC file |
 | `src/imageeditor.py`, `src/canvas.py`, `src/pixels.py` | pixel editor, canvas, pixel operations |
 | `src/objecteditor.py` | editor for dialogs and menus |
+| `src/objtree.py` | structure of object trees: add, delete, move, menus |
+| `src/namefiles.py` | carries object numbers in name files along |
 | `src/texteditors.py` | editors for strings, alerts and TEDINFOs |
 | `src/views.py`, `src/theme.py` | overviews; icons, GEM font and drawing helpers |
 | `src/rsc.py` | parser for RSC and name files |

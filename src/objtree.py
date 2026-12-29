@@ -1,0 +1,282 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Christian Quante
+"""
+Immutable state of an object tree and the operations on its structure.
+
+The number of an object is its position in the file. Programs address objects by number, so
+in dialogs new objects are appended and moving within the tree renumbers nothing; only
+deleting and in_order() do. Menus are always numbered in tree order, because the AES derives
+the menu box from the number of the title (menu_sub in gemmnlib.c).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+
+import rsc
+from objdraw import DISABLED, G_BOX, G_IBOX, G_STRING, G_TITLE, LASTOB
+
+
+class Source:
+    """Where an object is found in the file: its number there, None if it is new."""
+
+    def __init__(self, obj: int | None = None):
+        self.obj = obj
+
+
+@dataclass(frozen=True)
+class ObjState:
+    """One object of a tree; x … h and flags as stored in the file."""
+    obj: int
+    type: int
+    ext_type: int
+    flags: int
+    state: int
+    x: int
+    y: int
+    w: int
+    h: int
+    spec: int | None = None            # G_BOX, G_IBOX, G_BOXCHAR: character, border, color word
+    text: bytes | None = None          # G_STRING, G_BUTTON, G_TITLE
+    children: tuple[int, ...] = ()
+    ref: object = None                 # element shown: TEDINFO or image
+    name: str = ''                     # from the name file
+    raw: int = field(default=0, compare=False)      # ob_spec as stored, for types without the fields above
+    broken: tuple = field(default=(None, None), compare=False)          # read error, unreadable image
+    src: Source = field(default_factory=Source, compare=False)
+
+
+OBJ_FIELDS = ('type', 'ext_type', 'flags', 'state', 'x', 'y', 'w', 'h')
+
+
+@dataclass(frozen=True)
+class TreeState:
+    objects: tuple[ObjState, ...]
+
+    def get(self, obj: int | None) -> ObjState | None:
+        if obj is not None and obj < len(self.objects) and self.objects[obj].obj == obj:
+            return self.objects[obj]
+        return next((o for o in self.objects if o.obj == obj), None)
+
+    def with_obj(self, obj: int, **changes) -> TreeState:
+        return TreeState(tuple(replace(o, **changes) if o.obj == obj else o for o in self.objects))
+
+    def parent(self, obj: int) -> int | None:
+        return next((o.obj for o in self.objects if obj in o.children), None)
+
+    def subtree(self, obj: int) -> list[int]:
+        """Numbers of the object and everything below it, in drawing order."""
+        out, todo = [], [obj]
+        while todo:
+            n = todo.pop()
+            out.append(n)
+            todo += reversed(self.get(n).children)
+        return out
+
+    def find(self, src: Source) -> int | None:
+        return next((o.obj for o in self.objects if o.src is src), None)
+
+
+def shape(state: TreeState) -> tuple:
+    return tuple(o.children for o in state.objects)
+
+
+def _numbered(objects: dict[int, ObjState], order: list[int]) -> TreeState:
+    """Give the objects the numbers of their position in `order`; everything else is dropped."""
+    new = {old: i for i, old in enumerate(order)}
+    out = []
+    for old in order:
+        o = objects[old]
+        flags = o.flags | LASTOB if old == order[-1] else o.flags & ~LASTOB
+        out.append(replace(o, obj=new[old], flags=flags, children=tuple(new[c] for c in o.children if c in new)))
+    return TreeState(tuple(out))
+
+
+def in_order(state: TreeState) -> TreeState:
+    return _numbered({o.obj: o for o in state.objects}, state.subtree(0))
+
+
+def insert(state: TreeState, parent: int, new: list[ObjState], pos: int | None = None) -> TreeState:
+    """Append a subtree (numbers from 0, root first) and link it below `parent`."""
+    n = len(state.objects)
+    objects = {o.obj: o for o in state.objects}
+    for o in new:
+        objects[n + o.obj] = replace(o, obj=n + o.obj, children=tuple(n + c for c in o.children))
+    siblings = list(objects[parent].children)
+    siblings.insert(len(siblings) if pos is None else pos, n)
+    objects[parent] = replace(objects[parent], children=tuple(siblings))
+    return _numbered(objects, sorted(objects))
+
+
+def delete(state: TreeState, obj: int) -> TreeState:
+    gone = set(state.subtree(obj))
+    objects = {o.obj: o for o in state.objects}
+    return _numbered(objects, [n for n in sorted(objects) if n not in gone])
+
+
+def move(state: TreeState, obj: int, parent: int, pos: int) -> TreeState:
+    """Below `parent` at position `pos`, counted without the object itself; numbers stay."""
+    if obj == 0 or parent in state.subtree(obj):
+        return state
+    old = state.parent(obj)
+    out = state.with_obj(old, children=tuple(c for c in state.get(old).children if c != obj))
+    siblings = list(out.get(parent).children)
+    siblings.insert(pos, obj)
+    return out.with_obj(parent, children=tuple(siblings))
+
+
+def extract(state: TreeState, obj: int) -> list[ObjState]:
+    """Copy of a subtree as new objects without names, to be inserted elsewhere."""
+    order = state.subtree(obj)
+    new = {old: i for i, old in enumerate(order)}
+    return [replace(state.get(n), obj=new[n], children=tuple(new[c] for c in state.get(n).children), name='',
+                    flags=state.get(n).flags & ~(rsc.INDIRECT | LASTOB), src=Source()) for n in order]
+
+
+# --------------------------------------------------------------------------- Menus
+
+def chars(v: int, delta: int) -> int:
+    """Change the character part of a stored coordinate."""
+    return v & 0xFF00 | max(0, min(255, (v & 0xFF) + delta))
+
+
+class Menu:
+    """The parts of a menu bar: titles and their boxes, matched by order as in menu_sub()."""
+
+    def __init__(self, state: TreeState):
+        self.state = state
+        root = state.get(0)
+        self.active = state.get(state.get(root.children[0]).children[0])
+        self.holder = state.get(root.children[-1])
+        self.titles = [c for c in self.active.children if state.get(c).type == G_TITLE]
+        self.boxes = list(self.holder.children)
+
+    def role(self, obj: int | None) -> tuple[str, int]:
+        """('title' | 'box' | 'item' | '', number of the menu)"""
+        if obj in self.titles:
+            return 'title', self.titles.index(obj)
+        for i, b in enumerate(self.boxes):
+            if obj == b:
+                return 'box', i
+            if obj in self.state.get(b).children:
+                return 'item', i
+        return '', -1
+
+    # The first menu belongs to the AES: menu_fixup() expects “About”, a separator and the
+    # slots for the accessories there, addressed by number.
+
+    def can_insert(self, obj: int | None) -> bool:
+        kind, i = self.role(obj)
+        return bool(kind) and 0 < i < len(self.boxes)
+
+    def can_delete(self, obj: int | None) -> bool:
+        kind, i = self.role(obj)
+        return self.can_insert(obj) and (kind == 'title' or kind == 'item' and
+                                         len(self.state.get(self.boxes[i]).children) > 1)
+
+    def add_item(self, obj: int, text: bytes | None) -> tuple[TreeState, Source]:
+        """New entry behind `obj` or at the end of its menu; text None: a separator."""
+        kind, i = self.role(obj)
+        state, box = self.state, self.state.get(self.boxes[i])
+        items = [state.get(c) for c in box.children]
+        after = state.get(obj) if kind == 'item' else max(items, key=lambda o: o.y & 0xFF, default=None)
+        y = (after.y & 0xFF) + 1 if after else 0
+        for o in items:
+            if o.y & 0xFF >= y:
+                state = state.with_obj(o.obj, y=chars(o.y, 1))
+        width = max(box.w & 0xFF, len(text or b'') + 1)
+        state = state.with_obj(box.obj, h=chars(box.h, 1), w=box.w & 0xFF00 | width)
+        for o in items:
+            if o.w == box.w:
+                state = state.with_obj(o.obj, w=o.w & 0xFF00 | width)
+        new = ObjState(0, G_STRING, 0, 0, DISABLED if text is None else 0, 0, y, width, 1,
+                       text=b'-' * width if text is None else text)
+        pos = box.children.index(after.obj) + 1 if after else 0
+        return in_order(insert(state, box.obj, [new], pos)), new.src
+
+    def add_title(self, obj: int, title: bytes, item: bytes) -> tuple[TreeState, Source]:
+        """New menu behind the one `obj` belongs to."""
+        i = self.role(obj)[1]
+        last = min(len(self.titles), len(self.boxes)) - 1
+        i = last if i < 0 else min(i, last)
+        state = self.state
+        last, box = state.get(self.titles[i]), state.get(self.boxes[i])
+        w = len(title)
+        new = replace(last, obj=0, x=chars(last.x, last.w & 0xFF), w=w, text=title, name='', src=Source(),
+                      flags=last.flags & ~(rsc.INDIRECT | LASTOB), children=())
+        new_box = replace(box, obj=0, x=chars(box.x, last.w & 0xFF), w=max(12, len(item) + 1), h=1, name='', src=Source(),
+                          flags=box.flags & ~(rsc.INDIRECT | LASTOB), children=(1,))
+        entry = ObjState(1, G_STRING, 0, 0, 0, 0, 0, new_box.w, 1, text=item)
+        state = self._shift(state, i + 1, w)
+        state = insert(state, self.active.obj, [new], self.active.children.index(last.obj) + 1)
+        state = insert(state, self.holder.obj, [new_box, entry], i + 1)
+        return in_order(state), new.src
+
+    def _shift(self, state: TreeState, first: int, w: int) -> TreeState:
+        """Move the menus from `first` on by w characters."""
+        for n in self.titles[first:] + self.boxes[first:]:
+            state = state.with_obj(n, x=chars(state.get(n).x, w))
+        return state.with_obj(self.active.obj, w=chars(self.active.w, w))
+
+    def delete(self, obj: int) -> TreeState:
+        kind, i = self.role(obj)
+        state, o = self.state, self.state.get(obj)
+        if kind == 'title':
+            state = self._shift(state, i + 1, -(o.w & 0xFF))
+            for src in (o.src, state.get(self.boxes[i]).src):
+                state = delete(state, state.find(src))
+        else:
+            box = state.get(self.boxes[i])
+            for c in box.children:
+                if state.get(c).y & 0xFF > o.y & 0xFF:
+                    state = state.with_obj(c, y=chars(state.get(c).y, -1))
+            state = delete(state.with_obj(box.obj, h=chars(box.h, -1)), obj)
+        return in_order(state)
+
+    def neighbor(self, obj: int | None, step: int) -> int | None:
+        """What moving by `step` (-1, 1) would change places with."""
+        kind, i = self.role(obj)
+        if i < 1:
+            return None
+        if kind == 'title':
+            row = self.titles[1:len(self.boxes)]
+        elif kind == 'item':
+            row = sorted(self.state.get(self.boxes[i]).children, key=lambda c: self.state.get(c).y & 0xFF)
+        else:
+            return None
+        k = row.index(obj) + step if obj in row else -1
+        return row[k] if 0 <= k < len(row) else None
+
+    def swap(self, obj: int, step: int) -> TreeState:
+        other = self.neighbor(obj, step)
+        state = self.state
+
+        def exchange(state: TreeState, parent: int, a: int, b: int) -> TreeState:
+            names = {a: b, b: a}
+            return state.with_obj(parent, children=tuple(names.get(c, c) for c in state.get(parent).children))
+
+        if self.role(obj)[0] == 'item':
+            a, b = state.get(obj), state.get(other)
+            state = state.with_obj(obj, y=b.y).with_obj(other, y=a.y)
+            return in_order(exchange(state, self.boxes[self.role(obj)[1]], obj, other))
+        left, right = (other, obj) if step < 0 else (obj, other)
+        a, b = state.get(left), state.get(right)
+        ba, bb = (self.boxes[self.titles.index(n)] for n in (left, right))
+        gap = (b.x & 0xFF) - (a.x & 0xFF)
+        for n in (right, bb):
+            state = state.with_obj(n, x=chars(state.get(n).x, -gap))
+        for n in (left, ba):
+            state = state.with_obj(n, x=chars(state.get(n).x, gap - (a.w & 0xFF) + (b.w & 0xFF)))
+        return in_order(exchange(exchange(state, self.active.obj, left, right), self.holder.obj, ba, bb))
+
+
+def is_menu(state: TreeState) -> bool:
+    """Same conditions as dialogs.menu_parts()."""
+    root = state.get(0)
+    if root is None or len(root.children) < 2:
+        return False
+    bar, holder = state.get(root.children[0]), state.get(root.children[-1])
+    if bar.obj != 1 or bar.type != G_BOX or not bar.children or holder.type != G_IBOX or not holder.children:
+        return False
+    active = state.get(bar.children[0])
+    return active.obj == 2 and active.type == G_IBOX and any(state.get(c).type == G_TITLE for c in active.children)

@@ -8,6 +8,8 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import common
+import namefiles
+import objtree
 import rsc
 from document import Document, TextState
 from writer import WriteError
@@ -85,6 +87,46 @@ def check(path: str) -> str:
             return f'Objekte: {e}'
     except Exception as e:
         return f'Objekte: {e!r}'
+    return check_structure(path)
+
+
+def check_structure(path: str) -> str:
+    """Delete, copy, move and renumber objects; name files must follow."""
+    rnd = random.Random(4)
+    for what in ('kopieren', 'löschen', 'mischen'):
+        doc = Document(path)
+        for e in rnd.sample(doc.trees, min(12, len(doc.trees))):
+            if not e.regular or len(e.state.objects) < 4:
+                continue
+            for _ in range(3):
+                s = e.state
+                n = rnd.randrange(1, len(s.objects))
+                if any(s.get(i).flags & rsc.INDIRECT for i in s.subtree(n)):
+                    continue
+                if what == 'löschen' or what == 'mischen' and rnd.random() < 0.3:
+                    s = objtree.delete(s, n)
+                elif what == 'kopieren' and len(s.subtree(n)) < 20:
+                    s = objtree.insert(s, s.parent(n), objtree.extract(s, n))
+                elif what == 'mischen':
+                    s = objtree.in_order(objtree.move(s, n, rnd.randrange(len(s.objects)), 0))
+                doc.edit(e, s)
+                if len(e.state.objects) < 4:
+                    break
+        try:
+            doc.verify(doc.build())
+        except WriteError as e:
+            if '64 KB' not in str(e):
+                return f'Struktur, {what}: {e}'
+        except Exception as e:
+            return f'Struktur, {what}: {e!r}'
+        moves = doc.moves()
+        for p in namefiles.siblings(Path(path)):
+            if p.suffix.lower() != '.rsm' and namefiles.patch(p, moves) is None:
+                try:
+                    rsc.parse_names(p)
+                except rsc.RscError:
+                    continue
+                return f'Struktur, {what}: {p.name} nicht angepasst'
     return ''
 
 

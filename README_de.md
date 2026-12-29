@@ -22,7 +22,8 @@ und Mauszeiger so, wie das AES von EmuTOS sie auf den Bildschirm bringt.
 | Strings, Alerts, TEDINFOs | ja | ja |
 | Menüs, Dialoge | ja | Lage, Größe, Flags, Status, Farben, Texte |
 
-Elemente und Objekte lassen sich noch nicht hinzufügen, löschen oder umordnen.
+Objekte in Dialogen und Menüs lassen sich hinzufügen, löschen und umordnen;
+ganze Bäume, Bilder und freie Strings noch nicht.
 
 Unterstützt werden das Atari-Format (Big-Endian), PC-GEM (Little-Endian), das große Format mit 32-Bit-Offsets und
 die Farb-Icon-Erweiterung. Namensdateien (`.HRD`, `.DEF`, `.RSD`, `.DFN`, `.RSO`, `.RSM`) neben der RSC werden gelesen.
@@ -85,6 +86,16 @@ Umschalt: Größe), Esc wählt das Elternobjekt. Positionen rasten auf Zeichen, 
 stehen Typ, Text, Lage, Flags, Status, 3D-Art und das Aussehen von Kästen. Ein Doppelklick öffnet Bild oder TEDINFO
 eines Objekts. Hinweise melden Objekte, die nicht anklickbar sind, oder einen Dialog, der sich nicht verlassen lässt.
 
+Die Knöpfe über der Zeichnung (oder das Kontextmenü) fügen Objekte hinzu, duplizieren (Strg+D) und löschen (Entf) sie
+und ändern ihre Reihenfolge (Strg+Hoch, Strg+Runter). In der Liste eines Dialogs lassen sie sich auch in einen anderen
+Kasten ziehen; auf dem Bildschirm bleiben sie dabei an ihrem Platz. In Menüs kommen Einträge, Trennlinien und ganze
+Menüs hinzu, Kästen und Positionen passen sich an. Das erste Menü gehört dem AES und behält seinen Aufbau.
+
+Programme sprechen Objekte über ihre Nummer an. In Dialogen kommen neue Objekte deshalb ans Ende, und nur Löschen oder
+Neunummerieren auf Wunsch ändert bestehende Nummern. Menüs sind immer der Reihe nach nummeriert. Der Editor meldet, wie
+viele Objekte betroffen sind. Beim Speichern führt er die Namen in HRD-, DEF-, RSD-, DFN- und RSO-Dateien nach (mit
+`.bak`-Kopie). RSM-Dateien passt er nicht an, und Header-Dateien für C und Ähnliches sind neu zu erzeugen.
+
 ### Texte
 
 Alle Felder arbeiten im Atari-Zeichensatz, auch mit Steuerzeichen; die Tabelle rechts fügt jedes Zeichen ein.
@@ -120,6 +131,8 @@ Qt läuft ohne Fenster, und die Einstellungen des Editors bleiben unberührt.
 | `src/writer.py` | Änderungen in die RSC-Datei schreiben |
 | `src/imageeditor.py`, `src/canvas.py`, `src/pixels.py` | Pixeleditor, Zeichenfläche, Rechenschritte |
 | `src/objecteditor.py` | Editor für Dialoge und Menüs |
+| `src/objtree.py` | Aufbau der Objektbäume: Anlegen, Löschen, Umordnen, Menüs |
+| `src/namefiles.py` | führt Objektnummern in Namensdateien nach |
 | `src/texteditors.py` | Editoren für Strings, Alerts und TEDINFOs |
 | `src/views.py`, `src/theme.py` | Übersichten; Symbole, GEM-Schrift und Zeichenhilfen |
 | `src/rsc.py` | Parser für RSC- und Namensdateien |

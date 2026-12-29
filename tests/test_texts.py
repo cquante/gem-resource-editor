@@ -110,7 +110,7 @@ class Trees(unittest.TestCase):
             out = doc.build()
             doc.verify(out)
             again = Document(write(out))
-            self.assertEqual([e.state for e in again.trees], [dialog.state, menu.state])
+            self.assertEqual([common.plain(e.state) for e in again.trees], [common.plain(e.state) for e in (dialog, menu)])
             self.assertEqual([e.state for e in again.images], [e.state for e in doc.images])
             for el in (dialog, menu):
                 doc.revert(el)

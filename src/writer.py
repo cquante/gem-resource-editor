@@ -20,8 +20,8 @@ import filemap
 import rsc
 from i18n import tr
 from pixels import pack, stride_of
-from rsc import (HEADER_FIELDS, INDIRECT, SIZEOF_BITBLK, SIZEOF_CICON, SIZEOF_ICONBLK, SIZEOF_TEDINFO, Reader,
-                 RscError)
+from rsc import (HEADER_FIELDS, INDIRECT, SIZEOF_BITBLK, SIZEOF_CICON, SIZEOF_ICONBLK, SIZEOF_OBJECT,
+                 SIZEOF_TEDINFO, Reader, RscError)
 
 NIL = 0xFFFFFFFF
 PLAIN_SPEC = (20, 25, 27, 33)           # ob_spec is not a reference: G_BOX, G_IBOX, G_BOXCHAR, G_CICON
@@ -36,6 +36,7 @@ class WriteError(Exception):
 class Patcher:
     def __init__(self, data: bytes):
         self.data = bytearray(data)
+        self.where: dict[object, int] = {}                    # positions carried along by splice()
         self.parse()
 
     def parse(self) -> None:
@@ -108,9 +109,10 @@ class Patcher:
                 add(loc)
         return out
 
-    def splice(self, start: int, old_len: int, new: bytes):
+    def splice(self, start: int, old_len: int, new: bytes, count: tuple[str, int] | None = None):
         """
         Replace data[start:start+old_len] and adjust all references behind it.
+        count: header field with the length of a table and its new value, if that changes as well.
         Returns a function that converts an old position into the new one.
         """
         new += bytes((len(new) - old_len) % 2)               # everything behind it stays at even addresses
@@ -132,6 +134,9 @@ class Patcher:
                                         '16-Bit-Offsets im Kopf speichern.'))
                 at = moved(loc)
                 self.data[at:at + size] = self.pack('H' if size == 2 else 'I', target)
+            self.where = {k: moved(o) for k, o in self.where.items()}
+            if count is not None:
+                self.poke_header(*count)
             self.parse()
         else:
             self.poke(start, new)
@@ -310,14 +315,79 @@ class Patcher:
         """Where the value of ob_spec is stored."""
         return o.raw_spec if o.flags & INDIRECT else o.offset + 12
 
-    def write_tree(self, index: int, state):
+    def set_header(self, name: str, value: int) -> None:
+        self.poke_header(name, value)
+        self.parse()
+
+    def poke_header(self, name: str, value: int) -> None:
+        i = HEADER_FIELDS.index(name)
+        if not self.res.large and value > 0xFFFF:
+            raise WriteError(tr('Die Datei würde größer als 64 KB. Das Standardformat kann nur '
+                                '16-Bit-Offsets im Kopf speichern.'))
+        self.poke(*((4 + 4 * (i - 1), self.pack('I', value)) if self.res.large else (2 * i, self.pack('H', value))))
+
+    def add_data(self, raw: bytes) -> int:
+        """Put new data at the end of the main part. Returns its position."""
+        at = self.h['rssize']
+        pad = at % 2
+        self.splice(at, 0, bytes(pad) + raw)
+        return at + pad
+
+    def drop_text(self, start: int, room: int = 0) -> None:
+        """Remove a string nothing refers to any more; room: length of its buffer."""
+        if not 0 < start < self.h['rssize']:
+            return
+        exact = len(self.r.cstr(start)) + 1
+        end = start + max(exact, room)
+        if end > self.h['rssize'] or any(self.data[start + exact:end]) or self.shared(-1, start, end):
+            end = start + exact
+        if not self.shared(-1, start, end):
+            self.splice(start, end - start, b'')
+
+    def add_ted(self, el) -> None:
+        if self.h['nted']:
+            at = self.h['tedinfo'] + self.h['nted'] * SIZEOF_TEDINFO
+            self.splice(at, 0, bytes(SIZEOF_TEDINFO), ('nted', self.h['nted'] + 1))
+        else:
+            at = self.add_data(bytes(SIZEOF_TEDINFO))
+            self.set_header('tedinfo', at)
+            self.set_header('nted', 1)
+        s = el.state
+        self.where[id(el)] = at
+        for field, text, size in ((0, s.text, s.txtlen), (4, s.template, s.tmplen), (8, s.valid, 0)):
+            pos = self.add_data(text.ljust(max(len(text) + 1, size), b'\0'))
+            self.poke(self.where[id(el)] + field, self.pack('I', pos))
+            self.parse()
+        self.write_ted(self.where[id(el)], s)
+
+    def drop_ted(self, el) -> None:
+        o = self.where.pop(id(el))
+        n, rest = divmod(o - self.h['tedinfo'], SIZEOF_TEDINFO)
+        if rest or not 0 <= n < self.h['nted']:
+            return                                             # outside the table nobody will find it any more
+        old = rsc.read_tedinfo(self.r, o)
+        texts = [(self.r.l(o), old.txtlen), (self.r.l(o + 4), old.tmplen), (self.r.l(o + 8), 0)]
+        for i, (start, _) in enumerate(texts):
+            self.where['text', i] = start
+        self.splice(o, SIZEOF_TEDINFO, b'', ('nted', self.h['nted'] - 1))
+        for i, (start, room) in enumerate(texts):
+            start_now = self.where.pop(('text', i))
+            if start and start not in [t[0] for t in texts[:i]]:
+                self.drop_text(start_now, room)
+
+    def write_tree(self, index: int, state) -> None:
         def objects() -> dict[int, rsc.Object]:
             return {o.obj: o for o in self.res.trees[index].objects if o.tree == index}
 
-        moves, own = [], objects()
+        own = objects()
+        links = ([o.src.obj for o in state.objects] != sorted(own)
+                 or [o.children for o in state.objects] != [tuple(c.obj for c in own[n].children) for n in sorted(own)])
+        if links:
+            self.restructure(index, state, own)
+            own = objects()
         for s in state.objects:
             if s.text is not None and s.text != own[s.obj].text:
-                moves.append(self.put_text(self.spec_at(own[s.obj]), s.text))
+                self.put_text(self.spec_at(own[s.obj]), s.text)
                 own = objects()
         for s in state.objects:
             o = own[s.obj]
@@ -328,33 +398,84 @@ class Patcher:
             self.data[o.offset + 6:o.offset + 12] = self.pack('3H', s.ext_type << 8 | s.type, s.flags, s.state)
             self.data[o.offset + 16:o.offset + 24] = self.pack('4H', s.x, s.y, s.w, s.h)
         self.parse()
-        return moves
+
+    def restructure(self, index: int, state, own: dict[int, rsc.Object]) -> None:
+        """Bring the objects of a tree into new order and number, with new and without deleted ones."""
+        root = lambda: self.r.l(self.h['trindex'] + 4 * index)
+        old, new = len(own), len(state.objects)
+        kept = {s.src.obj for s in state.objects}
+        gone = [o.obj for o in own.values() if o.obj not in kept and o.text is not None and not o.flags & INDIRECT]
+        for n in gone:
+            self.where['gone', n] = own[n].spec
+        for s in state.objects:                                # texts first, so that no object ever points nowhere
+            if s.src.obj is None and s.text is not None:
+                self.where['new', s.obj] = self.add_data(s.text + b'\0')
+        if new > old:
+            self.splice(root() + old * SIZEOF_OBJECT, 0, bytes((new - old) * SIZEOF_OBJECT),
+                        ('nobs', self.h['nobs'] + new - old))
+        base = root()
+        after = {}
+        for s in state.objects:
+            after.update(zip(s.children, s.children[1:] + (s.obj,)))
+        records = []
+        for s in state.objects:
+            at = base + (s.src.obj or 0) * SIZEOF_OBJECT
+            rec = bytearray(self.data[at:at + SIZEOF_OBJECT]) if s.src.obj is not None else bytearray(SIZEOF_OBJECT)
+            ends = (s.children[0], s.children[-1]) if s.children else (0xFFFF, 0xFFFF)
+            rec[2:6] = self.pack('2H', *ends)
+            if s.obj:
+                rec[0:2] = self.pack('H', after[s.obj])
+            rec[6:12] = self.pack('3H', s.ext_type << 8 | s.type, s.flags, s.state)
+            if s.src.obj is None:
+                spec = (s.spec if s.spec is not None else self.where['new', s.obj] if s.text is not None
+                        else s.raw if s.ref is None else s.ref.cicon_index if s.type == rsc.G_CICON else self.where[id(s.ref)])
+                rec[12:16] = self.pack('I', spec)
+            records.append(bytes(rec))
+        self.data[base:base + new * SIZEOF_OBJECT] = b''.join(records)
+        self.parse()
+        if new < old:
+            blank = self.pack('3H', 0xFFFF, 0xFFFF, 0xFFFF) + bytes(SIZEOF_OBJECT - 6)
+            at = base + new * SIZEOF_OBJECT
+            self.data[at:at + (old - new) * SIZEOF_OBJECT] = blank * (old - new)
+            self.parse()
+            self.splice(at, (old - new) * SIZEOF_OBJECT, b'', ('nobs', self.h['nobs'] - (old - new)))
+        for n in gone:
+            self.drop_text(self.where.pop(('gone', n)))
+        self.where = {k: v for k, v in self.where.items() if not (isinstance(k, tuple) and k[0] == 'new')}
 
     def finish(self) -> bytes:
         return bytes(self.data)
 
 
-def apply(data: bytes, elements) -> bytes:
-    """Work in all changed elements."""
+def apply(data: bytes, changed, dropped=(), elements=()) -> bytes:
+    """
+    Work in all changed elements. dropped: TEDINFOs without users; elements: everything objects
+    may refer to.
+    """
     p = Patcher(data)
-    where = {id(e): e.offset for e in elements if e.kind not in ('cicon', 'string', 'alert', 'menu', 'dialog')}
+    p.where = {id(e): e.offset for e in elements if e.kind in ('ted', 'icon', 'image', 'cursor') and e.offset >= 0}
+    trees = [e for e in changed if e.kind in ('menu', 'dialog')]
+    rest = [e for e in changed if e.kind not in ('menu', 'dialog')]
     try:
-        for e in elements:
+        for e in rest:
+            if e.kind == 'ted' and e.saved is None:
+                p.add_ted(e)
+        for e in trees:
+            p.write_tree(e.index, e.state)
+        for e in rest:
             if e.kind == 'cicon':
-                moves = p.write_cicon(e.cicon_index, e.state)
+                p.write_cicon(e.cicon_index, e.state)
             elif e.kind in ('string', 'alert'):
-                moves = p.write_string(e.index, e.state)
-            elif e.kind in ('menu', 'dialog'):
-                moves = p.write_tree(e.index, e.state)
+                p.write_string(e.index, e.state)
             elif e.kind == 'ted':
-                moves = p.write_ted(where[id(e)], e.state)
+                p.write_ted(p.where[id(e)], e.state)
             elif e.kind == 'icon':
-                moves = p.write_icon(where[id(e)], e.state)
+                p.write_icon(p.where[id(e)], e.state)
             else:
-                moves = p.write_image(where[id(e)], e.state)
-            for m in moves:
-                where = {k: m(o) for k, o in where.items()}
+                p.write_image(p.where[id(e)], e.state)
             p.parse()
+        for e in dropped:
+            p.drop_ted(e)
     except (RscError, struct.error) as err:
         raise WriteError(str(err)) from err
     return p.finish()

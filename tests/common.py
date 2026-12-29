@@ -46,3 +46,9 @@ def content(data: bytes):
               (o.ted.text, o.ted.template, o.ted.valid, o.ted.color, o.ted.txtlen) if o.ted else None)
              for o in r.objects],
             [s.raw for s in r.strings], [t.root.index if t.root else None for t in r.trees])
+
+
+def plain(state):
+    """A tree state without the identity of the elements it refers to, comparable between documents."""
+    from dataclasses import replace
+    return [replace(o, ref=o.ref.state if o.ref is not None else None) for o in state.objects]
