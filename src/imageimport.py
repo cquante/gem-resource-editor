@@ -8,7 +8,9 @@ dialog in which this is adjusted before anything is inserted.
 from __future__ import annotations
 
 from array import array
+from collections import Counter
 from dataclasses import dataclass, replace
+from itertools import combinations, repeat
 from typing import Callable
 
 from PyQt6.QtCore import QMimeData, QRect, QSize, Qt, QTimer
@@ -17,9 +19,10 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QF
                              QSlider, QSpinBox, QVBoxLayout, QWidget)
 
 import create
+import render
 import theme
 from canvas import pix_image
-from document import ImageState, level_colors
+from document import ImageState, Level, level_colors
 from i18n import N_, tr
 from pixels import BAYER, Pix, closed, distance, grown, nearest
 from views import NameEdit
@@ -30,6 +33,7 @@ DITHERS = (('none', N_('keine')), ('ordered', N_('Muster')), ('diffusion', N_('F
 MASKS = (('border', N_('geschlossen, 1 Pixel Rand')), ('closed', N_('geschlossen')), ('exact', N_('genau wie das Bild')),
          ('full', N_('ganze Fläche')))
 DEPTHS = (((4,), N_('16 Farben')), ((8,), N_('256 Farben')), ((4, 8), N_('16 und 256 Farben')))
+INKS = ((4, N_('4 Farben')), (3, N_('3 Farben')), (2, N_('2 Farben')), (0, N_('Schwarz, Rot, Grün (auch ST-Mittel)')))
 MAX_SIZE = 1024
 
 
@@ -49,6 +53,7 @@ class Options:
     how: str = 'new'                   # 'new' | 'float' | 'replace' | 'all'
     rest: bool = False                 # use for the remaining pictures as well
     mask: str = 'exact'                # shape of the mask, for images that have one
+    inks: int = 4                      # colors of stacked bitmaps, see INKS
 
 
 # --------------------------------------------------------------------------- Reading
@@ -250,6 +255,66 @@ def new_state(kind: str, img: QImage, o: Options, pal) -> ImageState:
     return fill_levels(create.image_state(kind, o.w, o.h, o.depths), img, o, pal)
 
 
+GRAIN = 0.15                           # how much a mixture counts as worse than the plain color, by contrast
+
+
+def _mixed(c: int, a: int, b: int) -> float:
+    """Distance of a color to the best mixture of two others, as error diffusion makes it."""
+    parts = [(n, (c >> s & 255) - (a >> s & 255), (b >> s & 255) - (a >> s & 255)) for n, s in ((3, 16), (6, 8), (1, 0))]
+    length = sum(n * d * d for n, _, d in parts)
+    if not length:
+        return distance(c, a)
+    # Minimum of |v - t d|^2 + GRAIN t (1 - t) |d|^2 along the line between the two
+    t = max(0.0, min(1.0, (sum(n * v * d for n, v, d in parts) / length - GRAIN / 2) / (1 - GRAIN)))
+    return sum(n * (v - t * d) ** 2 for n, v, d in parts) + GRAIN * t * (1 - t) * length
+
+
+def _best_inks(px: array, o: Options, pal) -> list[int]:
+    """The pens that together with white, and with their mixtures if dithered, come closest to the picture."""
+    if not o.inks:
+        return [1, 2, 3]                                       # all there are with two planes
+    tone, shades = _tones(o), Counter(c >> 3 & 0x1F1F1F for c in px if c >> 24 >= 128)
+    shades = [(tone[(c >> 16) * 255 // 31] << 16 | tone[(c >> 8 & 31) * 255 // 31] << 8 | tone[(c & 31) * 255 // 31], n)
+              for c, n in shades.most_common(600)]
+    rgb = [render.pen_rgb(pal, pen) for pen in range(16)]
+    if o.dither == 'diffusion':                                # the pattern shifts brightness only and mixes no hues
+        shades = shades[:250]
+        far = {(a, b): [_mixed(c, rgb[a], rgb[b]) * n for c, n in shades] for a, b in combinations(range(16), 2)}
+        loss = lambda pens: sum(map(min, *(far[p] for p in combinations(sorted({0, *pens}), 2)), repeat(float('inf'))))
+    else:
+        near = [[distance(c, v) * n for c, n in shades] for v in rgb]
+        loss = lambda pens: sum(map(min, *(near[p] for p in (0, *pens))))
+    chosen: list[int] = []
+    for _ in range(o.inks):
+        chosen.append(min((p for p in range(1, 16) if p not in chosen), key=lambda p: loss([*chosen, p])))
+    for i in range(len(chosen)):                               # an early choice may no longer be the best one
+        rest = chosen[:i] + chosen[i + 1:]
+        chosen[i] = min((p for p in range(1, 16) if p not in rest), key=lambda p: (loss([*rest, p]), p != chosen[i]))
+    return chosen
+
+
+def layers(img: QImage, o: Options, pal) -> tuple[list[ImageState], QImage]:
+    """
+    A colored picture as bitmaps of one color each, to be shown on top of each other, and the look of
+    it. White gets a bitmap of its own where the picture is not transparent.
+    """
+    px, _ = prepare(img, o)
+    pens = [0, *_best_inks(px, o, pal)]
+    colors = [render.pen_rgb(pal, p) for p in pens]
+    pix = quantize(px, o.w, o.h, colors, True, o)
+    out = []
+    for i, pen in enumerate(pens):
+        data = bytes(m and v == i for v, m in zip(pix.data, pix.mask))
+        if any(data):
+            out.append(create.image_state('image', o.w, o.h).with_props(color=pen).with_level(0, Level(1, data)))
+    return out or [create.image_state('image', o.w, o.h)], pix_image(pix, colors)
+
+
+def layer_preview(img: QImage, o: Options, pal) -> list[tuple[str, QImage]]:
+    states, look = layers(img, o, pal)
+    return [(tr('{n} Bitmaps', n=len(states)), look)]
+
+
 def previews(state: ImageState, pal) -> list[tuple[str, QImage]]:
     label = lambda lv: tr('Einfarbig') if lv.mono or lv.planes == 1 else tr('{n} Farben', n=1 << lv.planes)
     out = [(label(lv), pix_image(state.pix(i), level_colors(state, lv, pal))) for i, lv in enumerate(state.levels)]
@@ -293,6 +358,7 @@ class ImportDialog(QDialog):
         if defaults:
             self.how.activated.connect(self._start_over)
         self.depths = self._combo(form, tr('Farbstufen'), DEPTHS if depths else (), options.depths)
+        self.inks = self._combo(form, tr('Farben'), INKS if any(k == 'layers' for k, _ in hows) else (), options.inks)
         self.w, self.h = QSpinBox(), QSpinBox()
         step = 1 if whole else 16
         self.w.setRange(step, whole[0] if whole else MAX_SIZE)
@@ -371,7 +437,8 @@ class ImportDialog(QDialog):
         return Options(w, h, self.fit.currentData(), self.smooth.isChecked(), self.dither.currentData(), self.brightness.value(),
                        self.contrast.value(), self.invert.isChecked(), self.cutout.isChecked(), self.tolerance.value(),
                        self.depths.currentData() or self._start.depths, how, self.rest.isChecked(),
-                       mask=self.mask.currentData() if self.masked and how != 'image' else 'exact')
+                       mask=self.mask.currentData() if self.masked and how not in ('image', 'layers') else 'exact',
+                       inks=self._start.inks if self.inks.currentData() is None else self.inks.currentData())
 
     def _start_over(self, _):
         o = self.defaults(self.how.currentData())
@@ -391,7 +458,8 @@ class ImportDialog(QDialog):
         for s in (self.w, self.h):
             s.setEnabled(not self.whole or o.how == 'float')
         self.tolerance.setEnabled(o.cutout)
-        self.mask.setEnabled(o.how != 'image')
+        self.mask.setEnabled(o.how not in ('image', 'layers'))
+        self.inks.setEnabled(o.how == 'layers')
         self.note.setVisible(self.colorful and o.how in ('icon', 'image'))
         self.depths.setEnabled(o.how in ('new', 'cicon'))
         results = self.make(o)

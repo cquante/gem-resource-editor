@@ -20,6 +20,7 @@ import header  # noqa: E402
 import imageexport  # noqa: E402
 import imageimport  # noqa: E402
 import objecteditor  # noqa: E402
+import theme  # noqa: E402
 from document import Document, level_colors  # noqa: E402
 from imageimport import ImportDialog, Options, prepare, quantize  # noqa: E402
 
@@ -373,6 +374,57 @@ class DragAndDrop(unittest.TestCase):
         self.w.place_images(ed, [('x', ramp(120, 100))], (4, 4))         # no colors to lose
         again = Document('again.rsc', self.w.doc.build())
         self.assertEqual([e.state for e in again.of_kind('cicon')], [e.state for e in self.w.doc.of_kind('cicon')])
+
+    def test_several_colors_from_bitmaps(self):
+        img = picture(60, 40)
+        QPainter(img).fillRect(26, 16, 8, 8, QColor(0, 0, 255))
+        states, look = imageimport.layers(img, Options(64, 40, 'orig', cutout=True), common.PAL)
+        self.assertEqual(sorted(s.props['color'] for s in states), [2, 4])          # red and blue; white is transparent
+        self.assertFalse(any(a and b for a, b in zip(*(s.levels[0].data for s in states))))
+        self.assertEqual(look.pixelColor(32, 20).blue(), 255)
+        states, _ = imageimport.layers(img, Options(64, 40, 'orig'), common.PAL)
+        self.assertEqual(states[0].props['color'], 0)                               # white belongs to the picture
+        self.assertEqual(sum(sum(s.levels[0].data) for s in states), 60 * 40)
+        states, _ = imageimport.layers(ramp(64, 32), Options(64, 32, dither='diffusion', inks=0), common.PAL)
+        self.assertLessEqual({s.props['color'] for s in states}, {0, 1, 2, 3})
+        sweep = QImage(64, 32, QImage.Format.Format_RGB32)
+        for x in range(64):
+            QPainter(sweep).fillRect(x, 0, 1, 32, QColor(4 * x, 4 * x, 255 - 4 * x))
+        states, look = imageimport.layers(sweep, Options(64, 32, dither='diffusion', inks=2), common.PAL)
+        self.assertEqual({s.props['color'] for s in states} - {0}, {4, 6})          # blue and yellow, not the grays between
+        self.assertEqual([look.pixelColor(x, 16).rgb() & 0xFFFFFF for x in (0, 63)], [0x0000FF, 0xFFFF00])
+        blank = QImage(16, 16, QImage.Format.Format_ARGB32)
+        blank.fill(0)
+        self.assertEqual(len(imageimport.layers(blank, Options(16, 16), common.PAL)[0]), 1)
+
+        self.w.open_key(('dialog', 0), keep=True)
+        ed, n = self.w.tabs.currentWidget(), self.count('image')
+        before = ed.state
+
+        def stacked(dlg):
+            self.assertFalse(dlg.inks.isEnabled())
+            dlg.how.setCurrentIndex(dlg.how.findData('layers'))
+            dlg.how.activated.emit(0)
+            dlg.show_result()
+            self.assertEqual((dlg.inks.isEnabled(), dlg.depths.isEnabled(), dlg.mask.isEnabled()), (True, False, False))
+            return True
+        self.adjust = stacked
+        self.w.place_images(ed, [('Logo.png', img)], (100, 80))
+        box = ed.state.get(ed.current)
+        inside = [ed.state.get(c) for c in box.children]
+        self.assertEqual((box.type, box.name, len(inside), self.count('image')), (25, 'LOGO', 2, n + 2))
+        self.assertEqual({(o.type, o.x, o.y, o.w, o.h) for o in inside}, {(23, 0, 0, box.w, box.h)})
+        shown = theme.to_qimage(self.w.draw_tree(ed.element))
+        x, y = (a + b for a, b in zip(ed.canvas.rects[ed.objects()[box.obj].index][:2], (32, 20)))
+        self.assertEqual([shown.pixelColor(x + d, y).rgb() & 0xFFFFFF for d in (0, 10)], [0x0000FF, 0xFF0000])
+        doc = self.w.doc
+        self.assertEqual(common.plain(Document('x.rsc', doc.build()).of_kind('dialog')[0].state),
+                         [replace(o, name='') for o in common.plain(ed.state)])
+        self.w.undo()
+        self.assertEqual(ed.state, before)                                          # one step
+        self.w.set_screen('st-mid')
+        self.adjust = lambda dlg: self.assertEqual(dlg.inks.currentData(), 0) or False
+        self.w.place_images(ed, [('Logo.png', img)], (100, 80))
 
     def test_names_from_file_names(self):
         name = lambda text: header.name_from(text, 16)

@@ -1310,15 +1310,23 @@ class ObjectEditor(QWidget):
 
     def place_image(self, el, at: tuple[int, int]):
         """New object for the image, centered at a pixel of the drawing, in the box found there."""
+        self._place([self._image_object({kind: typ for kind, typ, _ in IMAGE_OBJECTS}[el.kind], el)], el.state.extent(), at)
+
+    def place_layers(self, els: list, name: str, at: tuple[int, int]):
+        """Bitmaps on top of each other in an invisible box, so that they stay together; the box gets the name."""
+        images = [replace(self._image_object(23, el), obj=i) for i, el in enumerate(els, 1)]
+        box = replace(new_object(objdraw.G_IBOX, self.doc), w=images[0].w, h=images[0].h, name=name, children=tuple(o.obj for o in images))
+        self._place([box, *images], els[0].state.extent(), at)
+
+    def _place(self, new: list[ObjState], extent: tuple[int, int], at: tuple[int, int]):
         parent, box = self._box_at(at)
         font = self.screen()[0].font
-        new = self._image_object({kind: typ for kind, typ, _ in IMAGE_OBJECTS}[el.kind], el)
         pos = []
-        for a, start, room, size, step in zip(at, box, box[2:], el.state.extent(), self._steps()):
+        for a, start, room, size, step in zip(at, box, box[2:], extent, self._steps()):
             v = round((a - start - size / 2) / step) * step
             pos.append(max(0, min(v, (room - size) // step * step)))
-        new = replace(new, x=encode(pos[0], font.width), y=encode(pos[1], font.height))
-        self.restructure(insert(self.state, parent, [new]), new.src)
+        new = [replace(new[0], x=encode(pos[0], font.width), y=encode(pos[1], font.height)), *new[1:]]
+        self.restructure(insert(self.state, parent, new), new[0].src)
 
     def _extent(self, obj: int) -> tuple[int, int] | None:
         """Size of the image an object shows."""

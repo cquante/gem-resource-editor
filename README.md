@@ -126,6 +126,11 @@ offers to create a color icon instead.
 Dropped onto a dialog, the picture becomes a new bitmap, icon or color icon, as chosen, and at once an object showing it,
 in the box under the mouse. For colored pictures, color icon is preselected. Undo in the dialog removes the object; the image stays in the tree and can be deleted there.
 
+“Multicolor from bitmaps” turns a colored picture into two to four monochrome bitmaps on top of each other, plus one for
+white where the picture has any. Unlike a color icon this needs no newer AES. The editor picks the best of the 16 GEM colors;
+for ST medium they can be limited to black, red and green. The bitmaps lie in an invisible box and are moved and copied
+with it.
+
 A name for the constants is suggested from the file name, such as `OEL_KANNE` for “Öl-Kanne.png”; it can be changed or
 removed in the dialog. Bitmaps and mouse cursors carry it themselves. Icons and color icons have no number for programs in
 the RSC format, so the first object showing them gets it. Until then the editor remembers the name, but only while the file

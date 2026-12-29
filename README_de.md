@@ -131,6 +131,11 @@ Auf einen Dialog gezogen, wird das Bild je nach Wahl eine neue Bitmap, ein Icon 
 das es zeigt, und zwar in dem Kasten unter der Maus. Für farbige Bilder ist Farb-Icon voreingestellt. Rückgängig im Dialog entfernt das Objekt; das Bild bleibt im Baum
 und lässt sich dort löschen.
 
+„Mehrfarbig aus Bitmaps“ macht aus einem farbigen Bild zwei bis vier einfarbige Bitmaps übereinander, bei weißen Stellen
+eine weitere für Weiß. Anders als ein Farb-Icon braucht das kein neueres AES. Die passenden Farben sucht der Editor unter den
+16 GEM-Farben aus; für ST-Mittel lassen sie sich auf Schwarz, Rot und Grün beschränken. Die Bitmaps liegen in einem
+unsichtbaren Kasten und werden mit ihm verschoben und kopiert.
+
 Aus dem Dateinamen wird ein Name für die Konstanten vorgeschlagen, etwa `OEL_KANNE` für „Öl-Kanne.png“; im Dialog lässt er
 sich ändern oder löschen. Bitmaps und Mauszeiger tragen ihn selbst. Icons und Farb-Icons haben im RSC-Format keine eigene
 Nummer für Programme, deshalb bekommt ihn das erste Objekt, das sie zeigt. Bis dahin merkt sich der Editor den Namen, aber

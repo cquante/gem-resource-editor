@@ -825,4 +825,10 @@ EN = {
     '{n} Menüs kopiert': '{n} menus copied',
     '{n} Menüs eingefügt': '{n} menus pasted',
     'Zum Einfügen einen Eintrag oder Titel wählen; das erste Menü gehört dem AES.': 'Select an entry or title to paste; the first menu belongs to the AES.',
+    '4 Farben': '4 colors',
+    '3 Farben': '3 colors',
+    '2 Farben': '2 colors',
+    'Schwarz, Rot, Grün (auch ST-Mittel)': 'Black, red, green (also ST medium)',
+    '{n} Bitmaps': '{n} bitmaps',
+    'Mehrfarbig aus Bitmaps (G_IMAGE)': 'Multicolor from bitmaps (G_IMAGE)',
 }

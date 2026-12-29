@@ -46,7 +46,7 @@ from texteditors import EDITORS, TextEditor
 from views import KEY, CategoryView, ElementTree, ErrorView, FileOverview, GoneView, NameDelegate
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.16'
+VERSION = '0.17'
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
               ('cursor', N_('Mauszeiger')))
@@ -779,9 +779,12 @@ class MainWindow(QMainWindow):
         return out
 
     def _adjusted(self, images: list[tuple[str, QImage]], kind: str, room: tuple[int, int] = (640, 400)):
-        """Show the dialog for each picture; yields (kind, state, name) for a new element. kind '': to be chosen; room: see default_size."""
+        """Show the dialog for each picture; yields (kind, state, name) for a new element;
+        for kind 'layers' a list of states. kind '': to be chosen; room: see default_size."""
         options, last = None, kind
-        ways = [] if kind else [(k, text) for k, _, text in IMAGE_OBJECTS]
+        ways = [] if kind else [*((k, text) for k, _, text in IMAGE_OBJECTS), ('layers', N_('Mehrfarbig aus Bitmaps (G_IMAGE)'))]
+        look = lambda img, o: (imageimport.layer_preview(img, o, self.pal) if o.how == 'layers'
+                               else imageimport.previews(imageimport.new_state(o.how, img, o, self.pal), self.pal))
         if kind in ('icon', 'image') and any(imageimport.colorful(img) for _, img in images):
             ways = [(k, text) for k, text in create.KINDS if k in (kind, 'cicon')]           # these two know no colors
         for i, (name, img) in enumerate(images):
@@ -789,13 +792,13 @@ class MainWindow(QMainWindow):
             called = self.doc.free_name(Path(name).stem) if Path(name).suffix else ''
 
             def defaults(k: str, img=img) -> imageimport.Options:
-                size = imageimport.default_size('image' if k == 'cicon' and not kind else k, img, room)       # in a dialog as large as it is
+                size = imageimport.default_size('image' if k in ('cicon', 'layers') and not kind else k, img, room)       # in a dialog as large as it is
                 return imageimport.default_options(img, *size, how=k, colors=16 if k == 'cicon' else 2,
                                                    masked=k != 'image')
 
             if options is not None and options.rest:
                 fresh = defaults(last)
-                if last == 'image':                            # bitmaps keep their own sizes, icons the chosen one
+                if last in ('image', 'layers'):                            # bitmaps keep their own sizes, icons the chosen one
                     options = replace(options, w=fresh.w, h=fresh.h)
                 if options.fit == 'orig' and (img.width() > options.w or img.height() > options.h):
                     options = replace(options, fit='fit')
@@ -805,11 +808,13 @@ class MainWindow(QMainWindow):
                             else 'cicon' if self.doc.of_kind('cicon') else 'icon')
                 before, options = options, defaults(last)
                 if before is not None:
-                    options = replace(options, depths=before.depths)
+                    options = replace(options, depths=before.depths, inks=before.inks)
+                elif self.screen_mode.planes == 2:
+                    options = replace(options, inks=0)
                 title = (tr('Bild einfügen') if not kind else self._new_text(kind) if kind in dict(create.KINDS)
                          else tr('Neuer Mauszeiger')) + f' · {name}' + (f' ({i + 1}/{len(images)})' if len(images) > 1 else '')
                 dlg = imageimport.ImportDialog(
-                    self, img, options, lambda o, img=img: imageimport.previews(imageimport.new_state(o.how, img, o, self.pal), self.pal),
+                    self, img, options, lambda o, img=img: look(img, o),
                     title, tr('Anlegen') if kind else tr('Einfügen|Anpassungsdialog'),
                     (16, 16) if kind == 'cursor' else None, ways,
                     kind == 'cicon' or bool(ways), len(images) - i - 1, defaults if ways else None,
@@ -818,7 +823,8 @@ class MainWindow(QMainWindow):
                     return
                 options = dlg.options()
                 last, called = options.how, dlg.name.text()
-            yield last, imageimport.new_state(last, img, options, self.pal), called
+            yield last, (imageimport.layers(img, options, self.pal)[0] if last == 'layers'
+                         else imageimport.new_state(last, img, options, self.pal)), called
 
     def insert_images(self, kind: str, images: list[tuple[str, QImage]]):
         """New elements from pictures, each after a look at the result."""
@@ -829,6 +835,10 @@ class MainWindow(QMainWindow):
     def place_images(self, ed: ObjectEditor, images: list[tuple[str, QImage]], at: tuple[int, int]):
         """New elements and at once objects showing them, one below the other."""
         for kind, state, name in self._adjusted(images, '', ed.room_at(at)):
+            if kind == 'layers':
+                ed.place_layers([self.doc.add('image', s, quiet=True) for s in state], name, at)
+                at = at[0], at[1] + state[0].h
+                continue
             if kind != 'image':                                # no room for a text nobody has entered
                 state = state.with_props(xicon=0, yicon=0, xtext=0, ytext=state.h, wtext=0, htext=0)
             el = self.doc.add(kind, state)
