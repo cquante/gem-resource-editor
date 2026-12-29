@@ -45,11 +45,11 @@ from imageeditor import IMAGE_FILTER, ImageEditor
 from objecteditor import IMAGE_OBJECTS, ObjectEditor, grow_objects
 from palettes import PALETTES
 from texteditors import EDITORS, TextEditor
-from translationdialog import TranslationDialog
+from translationdialog import LanguagesDialog, TranslationDialog
 from views import KEY, CategoryView, ElementTree, ErrorView, FileOverview, GoneView, NameDelegate
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.20'
+VERSION = '0.21'
 TABLE_FILES = N_('Tabellen (*.csv *.CSV *.tsv *.txt);;Alle Dateien (*)')
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
@@ -328,10 +328,10 @@ class MainWindow(QMainWindow):
     def save(self) -> bool:
         return self.doc is not None and (self.save_as() if self.doc.untitled else self._save(None))
 
-    def save_as(self) -> bool:
+    def save_as(self, target: Path | None = None) -> bool:
         if self.doc is None:
             return False
-        name, _ = QFileDialog.getSaveFileName(self, tr('Speichern unter'), str(self.doc.path),
+        name, _ = QFileDialog.getSaveFileName(self, tr('Speichern unter'), str(target or self.doc.path),
                                               tr('GEM-Resource-Dateien (*.rsc *.RSC *.Rsc);;Alle Dateien (*)'))
         return bool(name) and self._save(name)
 
@@ -1098,35 +1098,40 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, tr(APP_NAME), tr('Das ist die Resource-Datei selbst.'))
             return
         old = translation.is_table(path) if path.exists() else None
-        data, kept = translation.write(self.doc, old or [])
-        lost = sum(bool(r.translation) for r in old or []) - kept
         B = QMessageBox.StandardButton
-        question = (tr('{name} ist keine Übersetzungstabelle. Ersetzen?', name=path.name) if path.exists() and old is None else
-                    tr('{n} Übersetzungen in {name} passen zu keinem Text dieser Resource und gehen verloren. Trotzdem schreiben?',
-                       n=lost, name=path.name) if lost else '')
-        if question and QMessageBox.question(self, tr(APP_NAME), question, B.Yes | B.Cancel, B.Cancel) != B.Yes:
+        ask = lambda text: QMessageBox.question(self, tr(APP_NAME), text, B.Yes | B.Cancel, B.Cancel) == B.Yes
+        if path.exists() and old is None and not ask(tr('{name} ist keine Übersetzungstabelle. Ersetzen?', name=path.name)):
+            return
+        dialog = LanguagesDialog(self, self.doc, old or translation.Table(), path.name)
+        if not dialog.exec():
+            return
+        if dialog.lost and not ask(tr('{n} Übersetzungen in {name} passen zu keinem Text dieser Resource und gehen verloren. Trotzdem schreiben?',
+                                      n=dialog.lost, name=path.name)):
             return
         try:
-            self.doc._write(path, data)
+            self.doc._write(path, dialog.data)
         except OSError as e:
             QMessageBox.critical(self, tr(APP_NAME), tr('Speichern nicht möglich:\n{e}', e=e))
             return
-        self.statusBar().showMessage(tr('{name} geschrieben, {n} vorhandene Übersetzungen behalten', name=path.name, n=kept) if kept
-                                     else tr('{name} geschrieben', name=path.name), 8000)
+        self.statusBar().showMessage(tr('{name} geschrieben', name=path.name), 8000)
 
     def read_table(self):
         name, _ = QFileDialog.getOpenFileName(self, tr('Übersetzte Tabelle einlesen'), str(self._table_path()), tr(TABLE_FILES))
         if not name:
             return
         try:
-            rows = translation.read(Path(name).read_bytes())
+            table = translation.read(Path(name).read_bytes())
+            if not table.languages:
+                raise translation.TableError(tr('Die Tabelle hat keine Spalte mit einer Sprache.'))
         except (OSError, translation.TableError) as e:
             QMessageBox.critical(self, tr(APP_NAME), str(e))
             return
-        dialog = TranslationDialog(self, self.doc, rows, Path(name).name)
+        dialog = TranslationDialog(self, self.doc, table, Path(name).name)
         if dialog.exec():
             translation.apply(self.doc, dialog.plan)
             self.statusBar().showMessage(tr('{n} Texte übernommen; in die Datei kommen sie mit „Speichern“', n=dialog.plan.count), 8000)
+            if dialog.save_as.isChecked():
+                self.save_as(dialog.target)
 
     def _delete_node(self):
         it = self.tree.currentItem()

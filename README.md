@@ -225,8 +225,13 @@ case), are reported and only appear as comments.
 ### Translating
 
 “File → Translate → Write table of texts” creates a CSV file with all texts of the resource, for LibreOffice Calc for
-example (character set UTF-8, separator semicolon). The translation goes into the last column; empty cells stay
-untranslated. “Read translated table” shows what will change, and where there is a problem, before anything is taken over:
+example (character set UTF-8, separator semicolon). Each language gets a column of its own; empty cells stay
+untranslated. If there already is a resource in the other language with the same structure, “Fill from RSC file” fills the
+column from it.
+
+“Read translated table” asks for the language, shows what will change, and where there is a problem, before anything is
+taken over, and saves the result as a file of its own if desired, such as `QED_EN.RSC`. It is best to keep one version as
+the original from which all other languages are made.
 
 - Not taken over are texts with characters the Atari does not have, templates with another number of input positions,
   alerts with another structure, and texts whose original is no longer in the resource.
@@ -234,8 +239,8 @@ untranslated. “Read translated table” shows what will change, and where ther
   (`%s`, `%d`) and underlined keys that change.
 - In menus, titles and boxes move to suit the new lengths, and shortcuts line up at the right edge again.
 
-Writing a new version of the table over the old one keeps the translations of all unchanged texts. Like any change, the
-texts reach the resource only with “Save”; so use “Save as” for a second language.
+After changes to the original, write the table over the old one: translations of unchanged texts stay, and empty cells
+show what is missing. Further columns of the table count as languages and are kept.
 
 ### Texts
 

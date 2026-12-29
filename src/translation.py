@@ -3,7 +3,7 @@
 """
 Texts of a resource as a table for translators, to be edited in a spreadsheet program.
 
-One line per text with the original and an empty column for the translation. When reading it back, the
+One line per text with the original and a column for each language. When reading it back, the
 original has to match the text in the resource: a table for an older state of the program does no harm.
 Menus are laid out anew for the lengths of their texts; what gets too long in dialogs is reported.
 """
@@ -27,9 +27,9 @@ from texteditors import split_alert
 
 TITLE, STRING, BUTTON = 32, 28, 26
 TEMPLATE_TYPES = (29, 30)              # G_FTEXT, G_FBOXTEXT
-COLUMNS = (N_('Kennung|Tabelle'), N_('Art|Tabelle'), N_('Name|Tabelle'), N_('Platz|Tabelle'), N_('Original|Tabelle'), N_('Übersetzung|Tabelle'))
-KEY, KIND, NAME, ROOM, ORIGINAL, TRANSLATION = range(6)
-HEADS = (('kennung', 'key'), ('art', 'kind'), ('name',), ('platz', 'room'), ('original',), ('übersetzung', 'translation'))
+COLUMNS = (N_('Kennung|Tabelle'), N_('Art|Tabelle'), N_('Name|Tabelle'), N_('Platz|Tabelle'), N_('Original|Tabelle'))
+KEY, KIND, NAME, ROOM, ORIGINAL = range(5)
+HEADS = (('kennung', 'key'), ('art', 'kind'), ('name',), ('platz', 'room'), ('original',))
 SEPARATORS = ';,\t'
 FORMAT = re.compile(rb'%[-0#+]*\d*(?:\.\d+)?[hl]*[sdcuxXi]')
 # What spreadsheets like to put in, and what the Atari has
@@ -118,34 +118,58 @@ def _ted(el, key: str, name: str, room: int | None, template: bool) -> list[Entr
 
 @dataclass
 class Row:
+    """A text and its translation into one language."""
     key: str
     name: str
     original: str
     translation: str
 
 
-def write(doc: Document, old: list[Row] = ()) -> tuple[bytes, int]:
-    """The table; translations of an older one are kept where key or text still match. Also how many were kept."""
-    known, by_text = {}, {}
-    for r in old:
-        if r.translation:
-            known[r.key, r.original] = r.translation
+@dataclass
+class Table:
+    """The lines as read: key, name, original, and the translations by the title of their column."""
+    languages: list[str] = field(default_factory=list)
+    lines: list[tuple[str, str, str, dict[str, str]]] = field(default_factory=list)
+
+    def column(self, language: str) -> list[Row]:
+        return [Row(key, name, original, texts.get(language, '')) for key, name, original, texts in self.lines]
+
+
+def _kept(e: Entry, text: str, known: dict, by_text: dict) -> str:
+    if (e.key, text) in known:
+        return known[e.key, text]
+    same = by_text.get(text, set()) - {''}                     # the text has moved, or is new here
+    return next(iter(same)) if len(same) == 1 else ''
+
+
+def write(doc: Document, languages: dict[str, list[Row]]) -> tuple[bytes, dict[str, int], int]:
+    """
+    The table with a column for each language, filled from what is there already: where key or text still match.
+    Also how many texts of each language are translated, and how many translations match nothing any more.
+    """
+    found = entries(doc)
+    cells, done, lost = [], {}, 0
+    for language, rows in languages.items():
+        known, by_text = {}, {}
+        for r in rows:
+            if not known.get((r.key, r.original)):
+                known[r.key, r.original] = r.translation
             by_text.setdefault(r.original, set()).add(r.translation)
-    f, used = io.StringIO(), set()
+        column = [_kept(e, rsc.to_edit(e.raw), known, by_text) for e in found]
+        used = {(rsc.to_edit(e.raw), text) for e, text in zip(found, column)}
+        lost += sum(bool(r.translation) and (r.original, r.translation) not in used for r in rows)
+        done[language] = sum(map(bool, column))
+        cells.append(column)
+    f = io.StringIO()
     w = csv.writer(f, delimiter=';', quoting=csv.QUOTE_ALL, lineterminator='\r\n')
-    w.writerow([tr(c) for c in COLUMNS])
-    for e in entries(doc):
-        text = rsc.to_edit(e.raw)
-        same = by_text.get(text, ())
-        done = known.get((e.key, text)) or (next(iter(same)) if len(same) == 1 else '')
-        if done:
-            used.add((text, done))
-        w.writerow([e.key, tr(KINDS[e.kind]), e.name, '' if e.room is None else e.room, text, done])
-    return f.getvalue().encode('utf-8-sig'), sum(bool(r.translation) and (r.original, r.translation) in used for r in old)
+    w.writerow([*(tr(c) for c in COLUMNS), *languages])
+    for i, e in enumerate(found):
+        w.writerow([e.key, tr(KINDS[e.kind]), e.name, '' if e.room is None else e.room, rsc.to_edit(e.raw), *(c[i] for c in cells)])
+    return f.getvalue().encode('utf-8-sig'), done, lost
 
 
-def read(data: bytes) -> list[Row]:
-    """Lines of a table, whatever a spreadsheet program made of separators, encoding and order of the columns."""
+def read(data: bytes) -> Table:
+    """A table, whatever a spreadsheet program made of separators, encoding and order of the columns."""
     if data[:2] in (b'\xff\xfe', b'\xfe\xff'):
         text = data.decode('utf-16', 'replace')
     else:
@@ -158,13 +182,45 @@ def read(data: bytes) -> list[Row]:
         lines = list(csv.reader(io.StringIO(text, newline=''), delimiter=max(SEPARATORS, key=head.count)))
     except csv.Error as e:
         raise TableError(tr('Die Tabelle ist nicht lesbar: {e}', e=e)) from None
-    names = [c.strip().lower() for c in lines[0]] if lines else []
-    at = [next((i for i, n in enumerate(names) if n in known), None) for known in HEADS]
-    missing = [tr(COLUMNS[i]) for i in (KEY, ORIGINAL, TRANSLATION) if at[i] is None]
+    titles = [c.strip() for c in lines[0]] if lines else []
+    at = [next((i for i, n in enumerate(titles) if n.lower() in known), None) for known in HEADS]
+    missing = [tr(COLUMNS[i]) for i in (KEY, ORIGINAL) if at[i] is None]
     if missing:
         raise TableError(tr('In der Tabelle fehlen Spalten: {list}', list=', '.join(missing)))
-    cell = lambda line, i: line[at[i]] if at[i] is not None and at[i] < len(line) else ''
-    return [Row(cell(l, KEY).strip(), cell(l, NAME).strip(), cell(l, ORIGINAL), cell(l, TRANSLATION)) for l in lines[1:] if any(l)]
+    languages: dict[str, int] = {}
+    for i, n in enumerate(titles):                             # whatever else there is is a language
+        if n and i not in at:
+            languages[n if n not in languages else f'{n} ({i + 1})'] = i
+    cell = lambda line, i: line[i] if i is not None and i < len(line) else ''
+    return Table(list(languages), [(cell(l, at[KEY]).strip(), cell(l, at[NAME]).strip(), cell(l, at[ORIGINAL]),
+                                    {n: cell(l, i) for n, i in languages.items()}) for l in lines[1:] if any(l)])
+
+
+def from_resource(doc: Document, other: Document) -> list[Row]:
+    """Translations from a resource in another language: texts of the same objects, if the trees are alike."""
+    trees = {t.index: t for t in other.trees if t.state is not None and not t.gone}
+    alike = {f'T{t.index}' for t in doc.trees if t.state is not None and t.index in trees
+             and objtree.shape(t.state) == objtree.shape(trees[t.index].state)}
+    theirs = {e.key: e for e in entries(other)}
+    out = []
+    for e in entries(doc):
+        o = theirs.get(e.key)
+        if o is not None and o.kind == e.kind and (e.key.split('.')[0] in alike or e.kind in ('string', 'alert')):
+            out.append(Row(e.key, e.name, rsc.to_edit(e.raw), rsc.to_edit(o.raw)))
+    return out
+
+
+# What to offer; the Atari character set has the letters for these
+LANGUAGES = {'Deutsch': 'DE', 'English': 'EN', 'Français': 'FR', 'Italiano': 'IT', 'Español': 'ES', 'Português': 'PT',
+             'Nederlands': 'NL', 'Svenska': 'SV', 'Dansk': 'DA', 'Norsk': 'NO', 'Suomi': 'FI'}
+
+
+def path_for(path: Path, language: str) -> Path:
+    """QED.RSC -> QED_EN.RSC, within the 8 characters of TOS if the name kept to them before."""
+    code = LANGUAGES.get(language) or ''.join(c for c in language if c.isascii() and c.isalnum())[:2].upper() or 'XX'
+    code = '_' + (code if path.stem.upper() == path.stem else code.lower())
+    stem = path.stem[:8 - len(code)] if len(path.stem) <= 8 else path.stem
+    return path.with_name(stem + code + path.suffix)
 
 
 # --------------------------------------------------------------------------- Taking it over
@@ -337,8 +393,8 @@ def apply(doc: Document, plan: Plan) -> None:
         doc.edit(el, state)
 
 
-def is_table(path: Path) -> list[Row] | None:
-    """Lines of an existing table, None if the file is something else."""
+def is_table(path: Path) -> Table | None:
+    """An existing table, None if the file is something else."""
     try:
         return read(path.read_bytes())
     except (OSError, TableError):

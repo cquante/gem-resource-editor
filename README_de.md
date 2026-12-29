@@ -232,8 +232,13 @@ Groß- und Kleinschreibung), meldet der Editor; sie stehen dann nur als Kommenta
 ### Übersetzen
 
 „Datei → Übersetzen → Tabelle der Texte schreiben“ legt eine CSV-Datei mit allen Texten der Resource an, etwa für
-LibreOffice Calc (Zeichensatz UTF-8, Trennzeichen Semikolon). Die Übersetzung kommt in die letzte Spalte; leere Zellen
-bleiben unübersetzt. „Übersetzte Tabelle einlesen“ zeigt vor dem Übernehmen, was sich ändert und wo es klemmt:
+LibreOffice Calc (Zeichensatz UTF-8, Trennzeichen Semikolon). Jede Sprache bekommt eine eigene Spalte; leere Zellen
+bleiben unübersetzt. Gibt es schon eine Resource in der anderen Sprache mit gleichem Aufbau, füllt „Aus RSC-Datei
+füllen“ die Spalte daraus.
+
+„Übersetzte Tabelle einlesen“ fragt nach der Sprache, zeigt vor dem Übernehmen, was sich ändert und wo es klemmt, und
+speichert das Ergebnis auf Wunsch als eigene Datei, etwa `QED_EN.RSC`. Am besten bleibt eine Fassung das Original, aus
+der alle anderen Sprachen entstehen.
 
 - Nicht übernommen werden Texte mit Zeichen, die der Atari nicht hat, Schablonen mit einer anderen Zahl von
   Eingabestellen, Alerts mit anderem Aufbau und Texte, deren Original nicht mehr in der Resource steht.
@@ -241,9 +246,8 @@ bleiben unübersetzt. „Übersetzte Tabelle einlesen“ zeigt vor dem Übernehm
   (`%s`, `%d`) und wenn eine unterstrichene Taste wechselt.
 - In Menüs rücken Titel und Kästen für die neuen Textlängen zurecht, Tastenkürzel stehen wieder am rechten Rand.
 
-Wer später eine neue Fassung der Tabelle über die alte schreibt, behält die Übersetzungen aller unveränderten Texte. In
-die Resource kommen die Texte wie jede Änderung erst mit „Speichern“; für eine zweite Sprache also „Speichern unter“
-benutzen.
+Nach Änderungen am Original schreibt man die Tabelle über die alte: Übersetzungen unveränderter Texte bleiben, und leere
+Zellen zeigen, was noch fehlt. Weitere Spalten der Tabelle gelten als Sprachen und bleiben erhalten.
 
 ### Texte
 

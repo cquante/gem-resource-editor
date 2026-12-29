@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Table of texts: writing, what spreadsheets do to it, checks, menus, and the way through the window."""
 import unittest
-from dataclasses import replace
+from pathlib import Path
 from unittest import mock
 
 import common
@@ -18,7 +18,7 @@ app = QApplication.instance() or QApplication([])
 
 def rows(doc, **translations):
     """The lines of a table; keys with “_” instead of “.”"""
-    out = translation.read(translation.write(doc)[0])
+    out = translation.read(translation.write(doc, {'English': []})[0]).column('English')
     for r in out:
         r.translation = translations.get(r.key.replace('.', '_'), '')
     return out
@@ -48,7 +48,9 @@ class Table(unittest.TestCase):
         for sep in ';,\t':
             text = '\r\n'.join(sep.join('"' + c.replace('"', '""') + '"' for c in l) for l in lines)
             for code in ('utf-8', 'utf-8-sig', 'utf-16', 'cp1252'):
-                self.assertEqual(translation.read(text.encode(code)), [Row('T0.O1', '', 'Hallo Welt', 'Größe; "neu"')], (sep, code))
+                table = translation.read(text.encode(code))
+                self.assertEqual((table.languages, table.column('Translation')),
+                                 (['Translation'], [Row('T0.O1', '', 'Hallo Welt', 'Größe; "neu"')]), (sep, code))
         for bad in (b'', b'a;b\n1;2\n', b'\x00\x01\x02' * 50):
             with self.assertRaises(translation.TableError):
                 translation.read(bad)
@@ -152,48 +154,116 @@ class Table(unittest.TestCase):
             self.assertEqual((ends, s.get(10).w), ([width - 2] * 2, width), text)
             self.assertEqual(s.get(12).text.split(), [b'End', b'\x07Q'])
 
-    def test_update(self):
-        """Writing over a table that already has translations."""
-        old = rows(self.doc, T0_O1='Hello', S1='free')
+    def test_languages(self):
+        """Writing over a table that already has translations; each language has its own column."""
+        old = {'English': rows(self.doc, T0_O1='Hello', T0_O8='Fine', S1='free'), 'Français': rows(self.doc, T0_O1='Bonjour'), 'Dansk': []}
+        tree = self.doc.of_kind('dialog')[0]
+        self.doc.edit(tree, objtree.delete(tree.state, 4))                          # OK has another number now
         self.doc.edit(self.doc.of_kind('string')[0], translation.TextState(b'anders'))
-        data, kept = translation.write(self.doc, old)
-        self.assertEqual(kept, 1)
-        self.assertEqual({r.key: r.translation for r in translation.read(data) if r.translation}, {'T0.O1': 'Hello'})
+        data, done, lost = translation.write(self.doc, old)
+        self.assertEqual((done, lost), ({'English': 2, 'Français': 1, 'Dansk': 0}, 1))
+        table = translation.read(data)
+        self.assertEqual(table.languages, ['English', 'Français', 'Dansk'])
+        got = {n: {r.key: r.translation for r in table.column(n) if r.translation} for n in table.languages}
+        self.assertEqual(got, {'English': {'T0.O1': 'Hello', 'T0.O7': 'Fine'}, 'Français': {'T0.O1': 'Bonjour'}, 'Dansk': {}})
+
+    def test_left_empty(self):
+        """An empty cell stays empty although the same text is translated elsewhere."""
+        self.doc.add('string', translation.TextState(b'OK'))
+        self.assertEqual(translation.write(self.doc, {'English': rows(self.doc, T0_O8='Fine')})[1], {'English': 1})
+
+    def test_from_resource(self):
+        other = common.document()
+        translation.apply(other, translation.plan(other, rows(other, T0_O1='Hello', S1='free', T1_O4=' Document ')))
+        found = translation.from_resource(self.doc, other)
+        self.assertEqual((len(found), {r.key: r.translation for r in found if r.translation != r.original}),
+                         (12, {'T0.O1': 'Hello', 'S1': 'free', 'T1.O4': ' Document '}))
+        p = translation.plan(self.doc, found)
+        self.assertEqual((p.count, p.same), (3, 9))
+        tree = other.of_kind('dialog')[0]
+        other.edit(tree, objtree.delete(tree.state, 4))
+        self.assertEqual({r.key.split('.')[0] for r in translation.from_resource(self.doc, other)}, {'T1', 'S0', 'S1'})
+
+    def test_file_name(self):
+        name = lambda file, language: translation.path_for(Path(file), language).name
+        self.assertEqual([name('QED.RSC', 'English'), name('GEMBENCH.RSC', 'Français'), name('program.rsc', 'Deutsch'),
+                          name('langer_name.rsc', 'English'), name('A.RSC', 'Klingonisch'), name('A.RSC', '日本')],
+                         ['QED_EN.RSC', 'GEMBE_FR.RSC', 'progr_de.rsc', 'langer_name_en.rsc', 'A_KL.RSC', 'A_XX.RSC'])
 
 
 class Window(unittest.TestCase):
-    def test_all(self):
-        w = editor.MainWindow()
-        path = common.sample()
-        w.load(path)
-        table = path.with_suffix('.csv')
-        with mock.patch.object(QFileDialog, 'getSaveFileName', return_value=(str(table.with_suffix('')), '')):
-            w.write_table()
-            text = table.read_bytes().decode('utf-8-sig')
-            table.write_bytes(text.replace('"Hallo Welt";""', '"Hallo Welt";"Hello €"').replace('"freier String";""', '"freier String";"free"').encode())
-            w.write_table()
-            self.assertIn('"free"', table.read_bytes().decode('utf-8-sig'))
-            w.doc.edit(w.doc.of_kind('string')[0], translation.TextState(b'anders'))
-            before = table.read_bytes()
-            with mock.patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Cancel) as asked:
-                w.write_table()
-            self.assertEqual((asked.call_count, table.read_bytes()), (1, before))
-            w.doc.undo(w.doc.of_kind('string')[0])
-        seen = []
+    def setUp(self):
+        self.w = editor.MainWindow()
+        self.path = common.sample()
+        self.w.load(self.path)
+        self.table = self.path.with_suffix('.csv')
 
-        def look(dialog):
-            seen.append((dialog.summary.text(), dialog.list.topLevelItemCount()))
-            dialog.repeat.setChecked(True)
+    def tearDown(self):
+        self.w.doc = None
+        self.w.close()
+
+    def write(self, act, answer=QMessageBox.StandardButton.Cancel):
+        def run(dialog):
+            act(dialog)
+            return dialog.usable()
+        with mock.patch.object(QFileDialog, 'getSaveFileName', return_value=(str(self.table.with_suffix('')), '')), \
+                mock.patch.object(QMessageBox, 'question', return_value=answer) as asked, mock.patch.object(editor.LanguagesDialog, 'exec', run):
+            self.w.write_table()
+        return asked.call_count
+
+    def test_write(self):
+        def first(d):
+            self.assertFalse(d.usable())
+            for n in ('English', ' english ', '', 'Français'):
+                d.add(n)
+            self.assertEqual((d.names(), d.list.topLevelItem(0).text(1)), (['English', 'Français'], '0 von 12 Texten'))
+            self.assertNotIn('English', [d.language.itemText(i) for i in range(d.language.count())])
+            d.list.topLevelItem(1).setText(0, 'Original')
+            self.assertFalse(d.usable())
+            d.list.topLevelItem(1).setText(0, 'Dansk')
+        self.assertEqual(self.write(first), 0)
+        self.assertEqual(translation.is_table(self.table).languages, ['English', 'Dansk'])
+
+        other = common.document()
+        translation.apply(other, translation.plan(other, rows(other, S1='free')))
+        filled = common.write(other.build())
+
+        def fill(d):
+            d.list.setCurrentItem(d.list.topLevelItem(0))
+            with mock.patch.object(QFileDialog, 'getOpenFileName', return_value=(str(filled), '')):
+                d.fill()
+            self.assertEqual([d.list.topLevelItem(i).text(1) for i in (0, 1)], ['12 von 12 Texten', '0 von 12 Texten'])
+        self.write(fill)
+        self.w.doc.edit(self.w.doc.of_kind('string')[0], translation.TextState(b'anders'))
+        before = self.table.read_bytes()
+        self.assertEqual((self.write(lambda d: None), self.table.read_bytes()), (1, before))
+        self.assertEqual(self.write(lambda d: None, QMessageBox.StandardButton.Yes), 1)
+        self.assertNotIn('free', self.table.read_text())
+
+    def test_no_table(self):
+        self.table.write_text('Einkaufsliste')
+        self.assertEqual((self.write(lambda d: self.fail()), self.table.read_text()), (1, 'Einkaufsliste'))
+
+    def test_read(self):
+        texts = {'English': rows(self.w.doc, T0_O1='Hello €', S1='free'), 'Français': rows(self.w.doc, S1='libre', T0_O1='Bonjour')}
+        self.table.write_bytes(translation.write(self.w.doc, texts)[0])
+        before, seen = self.path.read_bytes(), []
+
+        def look(d):
+            seen.append((d.summary.text(), d.list.topLevelItemCount(), d.save_as.text()))
+            d.language.setCurrentText('Français')
+            seen.append(d.target.name)
             return True
 
-        with mock.patch.object(QFileDialog, 'getOpenFileName', return_value=(str(table), '')), \
+        target = self.path.with_name('test_fr.rsc')
+        with mock.patch.object(QFileDialog, 'getOpenFileName', return_value=(str(self.table), '')), \
+                mock.patch.object(QFileDialog, 'getSaveFileName', side_effect=lambda *a: (a[2], '')) as saved, \
                 mock.patch.object(editor.TranslationDialog, 'exec', look):
-            w.read_table()
-        self.assertEqual(seen, [('1 Texte werden geändert. 10 sind nicht übersetzt. 1 lassen sich nicht übernehmen.', 1)])
-        self.assertEqual(w.doc.of_kind('string')[0].state.text, b'free')
-        self.assertTrue(w.doc.modified)
-        w.doc = None
-        w.close()
+            self.w.read_table()
+        self.assertEqual(seen, [('1 Texte werden geändert. 10 sind nicht übersetzt. 1 lassen sich nicht übernehmen.', 1,
+                                 'Danach als eigene Datei speichern (test_en.rsc)'), 'test_fr.rsc'])
+        self.assertEqual((saved.call_count, self.path.read_bytes(), self.w.doc.path), (1, before, target))
+        self.assertEqual(Document(target).of_kind('string')[0].state.text, b'libre')
 
 
 if __name__ == '__main__':
