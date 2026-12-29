@@ -110,6 +110,34 @@ class Conversion(unittest.TestCase):
         self.assertEqual((pix.mask[0], pix.mask[16 * 33]), (0, 1))
         self.assertIsNone(quantize(px, 32, 32, BW, False, o).mask)
 
+    def test_masks(self):
+        img = QImage(9, 9, QImage.Format.Format_ARGB32)
+        img.fill(0)
+        for i in range(2, 7):                                            # a square ring
+            for x, y in ((i, 2), (i, 6), (2, i), (6, i)):
+                img.setPixel(x, y, 0xFF000000)
+
+        def mask(how, **kw):
+            o = Options(9, 9, 'orig', mask=how, **kw)
+            pix = quantize(prepare(img, o)[0], 9, 9, BW, True, o)
+            self.assertEqual(sum(pix.data), 16)                          # the picture itself stays the same
+            return {(i % 9, i // 9) for i, v in enumerate(pix.mask) if v}
+        square = lambda a, b: {(x, y) for x in range(a, b) for y in range(a, b)}
+        self.assertEqual(mask('exact'), square(2, 7) - square(3, 6))
+        self.assertEqual((mask('closed'), mask('border'), mask('full')), (square(2, 7), square(1, 8), square(0, 9)))
+        px, r = prepare(picture(100, 100), Options(32, 32, mask='border'))
+        self.assertEqual((r.x(), r.width()), (1, 30))                    # leaves room for the margin
+
+    def test_suggested_mask(self):
+        way = lambda img, masked=True: (lambda o: (o.cutout, o.mask))(imageimport.default_options(img, 32, 32, masked=masked))
+        self.assertEqual(way(picture(50, 50, 'transparent')), (False, 'border'))
+        self.assertEqual(way(picture(50, 50)), (True, 'border'))         # plain background: cut it out
+        self.assertEqual(way(ramp(50, 50)), (False, 'exact'))            # a photo fills everything
+        self.assertEqual(way(picture(50, 50), False), (False, 'exact'))
+        plain = QImage(20, 20, QImage.Format.Format_RGB32)
+        plain.fill(0xFF0000)
+        self.assertEqual(way(plain), (False, 'exact'))
+
     def test_new_elements_reach_the_file(self):
         doc = common.document()
         made = []
@@ -235,10 +263,10 @@ class DragAndDrop(unittest.TestCase):
         self.assertEqual(ed.state, before)                               # asked and declined
         self.adjust = lambda dlg: True
         self.drop(self.files((8, 8)), spot)
-        self.assertEqual((self.dialogs[-1].options().how, c.sel), ('float', (4, 4, 12, 12)))
+        self.assertEqual((self.dialogs[-1].options().how, c.sel), ('float', (3, 3, 13, 13)))       # 8 × 8 and the margin of the mask
         self.assertEqual(c.colors[ed.state.pix(ed.level).pen_at(8, 8)], 0xFF0000)
         ed.canvas.nudge(1, 0)
-        self.assertEqual(c.sel, (5, 4, 13, 12))                          # can still be moved
+        self.assertEqual(c.sel, (4, 3, 14, 13))                          # can still be moved
         self.w.undo()
         self.w.undo()
         self.assertEqual(ed.state, before)
@@ -286,6 +314,7 @@ class DragAndDrop(unittest.TestCase):
         self.assertFalse(any('hinaus' in line for line in ed.notes.text().split()))
 
         def as_image(dlg):
+            self.assertEqual(dlg.mask.isEnabled(), '1/2' in dlg.windowTitle())
             self.assertEqual(dlg.depths.isEnabled(), '1/2' in dlg.windowTitle())     # the choice is kept
             dlg.how.setCurrentIndex(0)
             dlg.how.activated.emit(0)

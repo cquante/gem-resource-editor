@@ -113,6 +113,10 @@ Dialoge, Menüs und Alerts werden so exportiert, wie sie auf dem Bildschirm auss
 „Als PNG in einen Ordner exportieren …“ im Kontextmenü tut dasselbe ohne Ziehen. Ein Bild, das aus dem Baum auf einen
 Dialog gezogen wird, bekommt dort ein Objekt, ohne dass eine Kopie entsteht.
 
+Für Icons, Farb-Icons und Mauszeiger schlägt der Dialog auch eine Maske vor: eine geschlossene Fläche, die ringsum einen
+Pixel größer ist als das Bild, sofern der Hintergrund durchsichtig oder einfarbig ist. Sie kann auch ohne Rand sein, genau
+dem Bild entsprechen oder die ganze Fläche bedecken.
+
 Im Pixel-Editor wird das Bild ein verschiebbarer Ausschnitt oder ersetzt das ganze Bild, bei Farb-Icons auch in allen
 Farbstufen zugleich (eigene Bilder für „gewählt“ entfallen dabei). „Aus Bilddatei …“ im Kontextmenü einer Kategorie und
 „Bild importieren …“ im Editor tun dasselbe ohne Ziehen. Es geht jedes Format, das Qt lesen kann, etwa PNG, JPEG, GIF,

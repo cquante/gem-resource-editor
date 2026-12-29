@@ -21,11 +21,13 @@ import theme
 from canvas import pix_image
 from document import ImageState, level_colors
 from i18n import N_, tr
-from pixels import BAYER, Pix, distance, nearest
+from pixels import BAYER, Pix, closed, distance, grown, nearest
 
 FITS = (('orig', N_('Originalgröße, Überstand abschneiden')), ('fit', N_('Ganz einpassen')),
         ('fill', N_('Füllen, Überstand abschneiden')), ('stretch', N_('Verzerren')))
 DITHERS = (('none', N_('keine')), ('ordered', N_('Muster')), ('diffusion', N_('Fehlerverteilung')))
+MASKS = (('border', N_('geschlossen, 1 Pixel Rand')), ('closed', N_('geschlossen')), ('exact', N_('genau wie das Bild')),
+         ('full', N_('ganze Fläche')))
 DEPTHS = (((4,), N_('16 Farben')), ((8,), N_('256 Farben')), ((4, 8), N_('16 und 256 Farben')))
 MAX_SIZE = 1024
 
@@ -45,6 +47,7 @@ class Options:
     depths: tuple[int, ...] = (4,)     # color levels of a new color icon
     how: str = 'new'                   # 'new' | 'float' | 'replace' | 'all'
     rest: bool = False                 # use for the remaining pictures as well
+    mask: str = 'exact'                # shape of the mask, for images that have one
 
 
 # --------------------------------------------------------------------------- Reading
@@ -81,12 +84,18 @@ def default_size(kind: str, img: QImage, room: tuple[int, int] = (640, 400)) -> 
     return (w + 15) // 16 * 16, h
 
 
-def default_options(img: QImage, w: int, h: int, how: str = 'new', colors: int = 2) -> Options:
-    """colors: number of available colors; in small images with several of them dithering is mere noise."""
+def default_options(img: QImage, w: int, h: int, how: str = 'new', colors: int = 2, masked: bool = False) -> Options:
+    """colors: number of available colors; in small images with several of them dithering is mere noise.
+    masked: the image has a mask; suggest one a pixel larger than the shape, if there is a shape."""
     small = img.scaled(min(64, img.width()), min(64, img.height())).convertToFormat(QImage.Format.Format_ARGB32)
     shades = {small.pixel(x, y) for y in range(small.height()) for x in range(small.width())}
+    corners = [img.pixelColor(x, y) for x in (0, img.width() - 1) for y in (0, img.height() - 1)]
+    plain = all(c.alpha() == 255 and distance(c.rgb() & 0xFFFFFF, corners[0].rgb() & 0xFFFFFF) < 10 * 12 ** 2 for c in corners)
+    see_through = any(c >> 24 < 128 for c in shades)
+    cutout = masked and plain and not see_through and len(shades) > 1
     return Options(w, h, 'orig' if img.width() <= w and img.height() <= h else 'fit',
-                   dither='diffusion' if len(shades) > 16 and (colors == 2 or w * h > 64 * 64) else 'none', how=how)
+                   dither='diffusion' if len(shades) > 16 and (colors == 2 or w * h > 64 * 64) else 'none', how=how,
+                   cutout=cutout, mask='border' if masked and (cutout or see_through) else 'exact')
 
 
 def values(img: QImage) -> array:
@@ -128,10 +137,11 @@ def _cut_out(img: QImage, tolerance: int) -> QImage:
 def prepare(img: QImage, o: Options) -> tuple[array, QRect]:
     """Scaled to o.w × o.h pixels, and the part of them the picture covers."""
     iw, ih = img.width(), img.height()
+    margin = 2 if o.mask == 'border' and min(o.w, o.h) > 2 else 0        # room for the larger mask
     if o.fit == 'stretch':
         sx, sy = o.w / iw, o.h / ih
     else:
-        sx = sy = {'orig': 1, 'fit': min(o.w / iw, o.h / ih), 'fill': max(o.w / iw, o.h / ih)}[o.fit]
+        sx = sy = {'orig': 1, 'fit': min((o.w - margin) / iw, (o.h - margin) / ih), 'fill': max(o.w / iw, o.h / ih)}[o.fit]
     cw, ch = max(1, min(iw, round(o.w / sx))), max(1, min(ih, round(o.h / sy)))
     part = img.copy((iw - cw) // 2, (ih - ch) // 2, cw, ch).convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
     w, h = max(1, min(o.w, round(iw * sx))), max(1, min(o.h, round(ih * sy)))
@@ -204,7 +214,18 @@ def quantize(px: array, w: int, h: int, colors: list[int], masked: bool, o: Opti
                         below[e - 3 + k] += d * 0.1875
                         below[e + k] += d * 0.3125
                         below[e + 3 + k] += d * 0.0625
+    if masked:
+        if o.mask == 'full':
+            out.mask = bytearray(b'\1') * (w * h)
+        elif o.mask != 'exact':
+            out.mask = closed(out.mask, w, h)
+            if o.mask == 'border':
+                out.mask = grown(out.mask, w, h)
     return out
+
+
+def mask_image(pix: Pix) -> QImage:
+    return pix_image(Pix(pix.w, pix.h, bytearray(pix.mask), bytearray(b'\1') * (pix.w * pix.h)), [0xFFFFFF, 0])
 
 
 def fill_levels(state: ImageState, img: QImage, o: Options, pal) -> ImageState:
@@ -222,7 +243,8 @@ def new_state(kind: str, img: QImage, o: Options, pal) -> ImageState:
 
 def previews(state: ImageState, pal) -> list[tuple[str, QImage]]:
     label = lambda lv: tr('Einfarbig') if lv.mono or lv.planes == 1 else tr('{n} Farben', n=1 << lv.planes)
-    return [(label(lv), pix_image(state.pix(i), level_colors(state, lv, pal))) for i, lv in enumerate(state.levels)]
+    out = [(label(lv), pix_image(state.pix(i), level_colors(state, lv, pal))) for i, lv in enumerate(state.levels)]
+    return out + ([(tr('Maske'), mask_image(state.pix(0)))] if state.levels[0].mask is not None else [])
 
 
 # --------------------------------------------------------------------------- Dialog
@@ -232,11 +254,12 @@ class ImportDialog(QDialog):
 
     def __init__(self, parent: QWidget | None, img: QImage, options: Options, make: Callable[[Options], list[tuple[str, QImage]]],
                  title: str, accept: str, whole: tuple[int, int] | None = None, hows=(), depths: bool = False, rest: int = 0,
-                 defaults: Callable[[str], Options] | None = None):
+                 defaults: Callable[[str], Options] | None = None, masked: bool = False):
         """
         make: the result to be shown; whole: size of the image to insert into, or the only one possible;
         hows: ways to insert (key, text); depths: choose color levels; rest: number of pictures to follow;
-        defaults: options to start from after another way was chosen.
+        defaults: options to start from after another way was chosen;
+        masked: choose a mask, except for bitmaps.
         """
         super().__init__(parent)
         self.img, self.make, self.whole, self._start = img, make, whole, options
@@ -278,6 +301,8 @@ class ImportDialog(QDialog):
         self.cutout = self._check(form, tr('Hintergrund durchsichtig'), options.cutout)
         self.cutout.setToolTip(tr('Die Farbe der linken oberen Ecke wird vom Rand her durchsichtig'))
         self.tolerance = self._slider(form, tr('Toleranz'), 0, 60, options.tolerance)
+        self.masked = masked
+        self.mask = self._combo(form, tr('Maske'), MASKS if masked else (), options.mask)
         self.rest = QCheckBox(tr('Für alle übrigen Bilder ebenso ({n})', n=rest))
         self.rest.setVisible(rest > 0)
         lay.addWidget(self.rest)
@@ -327,7 +352,8 @@ class ImportDialog(QDialog):
             w = (w + 15) // 16 * 16
         return Options(w, h, self.fit.currentData(), self.smooth.isChecked(), self.dither.currentData(), self.brightness.value(),
                        self.contrast.value(), self.invert.isChecked(), self.cutout.isChecked(), self.tolerance.value(),
-                       self.depths.currentData() or self._start.depths, how, self.rest.isChecked())
+                       self.depths.currentData() or self._start.depths, how, self.rest.isChecked(),
+                       mask=self.mask.currentData() if self.masked and how != 'image' else 'exact')
 
     def _start_over(self, _):
         o = self.defaults(self.how.currentData())
@@ -335,6 +361,8 @@ class ImportDialog(QDialog):
         self.h.setValue(o.h)
         self.fit.setCurrentIndex(self.fit.findData(o.fit))
         self.dither.setCurrentIndex(self.dither.findData(o.dither))
+        self.cutout.setChecked(o.cutout)
+        self.mask.setCurrentIndex(self.mask.findData(o.mask))
 
     def refresh(self, *_):
         """Only when the values have come to rest."""
@@ -345,6 +373,7 @@ class ImportDialog(QDialog):
         for s in (self.w, self.h):
             s.setEnabled(not self.whole or o.how == 'float')
         self.tolerance.setEnabled(o.cutout)
+        self.mask.setEnabled(o.how != 'image')
         self.depths.setEnabled(o.how in ('new', 'cicon'))
         results = self.make(o)
         for i, (text, img) in enumerate(results, 1):
@@ -354,7 +383,7 @@ class ImportDialog(QDialog):
                 w.setVisible(i <= len(results))
 
     def _show(self, i: int, text: str, img: QImage):
-        box = QSize(240, 200)
+        box = QSize(220, 180)
         while len(self.labels) <= i:
             n = len(self.labels)
             pair = QLabel(), QLabel()

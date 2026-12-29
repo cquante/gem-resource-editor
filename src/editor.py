@@ -45,7 +45,7 @@ from texteditors import EDITORS, TextEditor
 from views import KEY, CategoryView, ElementTree, ErrorView, FileOverview, GoneView, NameDelegate
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.11'
+VERSION = '0.12'
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
               ('cursor', N_('Mauszeiger')))
@@ -758,7 +758,8 @@ class MainWindow(QMainWindow):
         options, last = None, kind
         for i, (name, img) in enumerate(images):
             def defaults(k: str, img=img) -> imageimport.Options:
-                return imageimport.default_options(img, *imageimport.default_size(k, img, room), how=k, colors=16 if k == 'cicon' else 2)
+                return imageimport.default_options(img, *imageimport.default_size(k, img, room), how=k, colors=16 if k == 'cicon' else 2,
+                                                   masked=k != 'image')
 
             if options is not None and options.rest:
                 fresh = defaults(last)
@@ -778,7 +779,8 @@ class MainWindow(QMainWindow):
                     self, img, options, lambda o, img=img: imageimport.previews(imageimport.new_state(o.how, img, o, self.pal), self.pal),
                     title, tr('Anlegen') if kind else tr('Einfügen|Anpassungsdialog'),
                     (16, 16) if kind == 'cursor' else None, () if kind else [(k, text) for k, _, text in IMAGE_OBJECTS],
-                    kind in ('', 'cicon'), len(images) - i - 1, None if kind else defaults)
+                    kind in ('', 'cicon'), len(images) - i - 1, None if kind else defaults,
+                    kind != 'image')
                 if not dlg.exec():
                     return
                 options = dlg.options()

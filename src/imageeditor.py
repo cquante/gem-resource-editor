@@ -875,14 +875,20 @@ class ImageEditor(QWidget):
         hows = [('float', N_('Als verschiebbarer Ausschnitt')), ('replace', N_('Ganzes Bild ersetzen'))]
         if len(s.levels) > 1:
             hows.append(('all', N_('Ganzes Bild in allen Farbstufen ersetzen')))
+        masked = c.pix.mask is not None
         blank = lambda p: not any(p.data) and not any(p.mask or b'')
         how = 'float' if sel or not blank(c.pix) else 'all' if len(s.levels) > 1 and all(blank(s.pix(i)) for i in editable) else 'replace'
 
         def piece(o: imageimport.Options) -> tuple[Pix, tuple[int, int]]:
             px, r = imageimport.prepare(img, o)
-            pix = imageimport.quantize(px, o.w, o.h, c.colors, c.pix.mask is not None, o)
+            pix = imageimport.quantize(px, o.w, o.h, c.colors, masked, o)
             if o.how != 'float':
                 return pix, (0, 0)
+            if o.mask == 'border':
+                r = r.adjusted(-1, -1, 1, 1)
+            if o.mask == 'full':
+                r = QRect(0, 0, o.w, o.h)
+            r = r.intersected(QRect(0, 0, o.w, o.h))
             pix = pix.crop((r.x(), r.y(), r.x() + r.width(), r.y() + r.height()))
             mid = ((sel[0] + sel[2]) // 2, (sel[1] + sel[3]) // 2) if sel else at or (s.w // 2, s.h // 2)
             return pix, tuple(max(0, min(m - size // 2, total - size)) for m, size, total in zip(mid, (pix.w, pix.h), whole))
@@ -894,10 +900,10 @@ class ImageEditor(QWidget):
             if o.how == 'float':
                 part, pix = pix, c.pix.copy()
                 pix.paste(part, *place)
-            return [(tr('Ergebnis'), self.to_image(pix))]
+            return [(tr('Ergebnis'), self.to_image(pix))] + ([(tr('Maske'), imageimport.mask_image(pix))] if masked else [])
 
-        dlg = imageimport.ImportDialog(self, img, imageimport.default_options(img, *box, how, len(c.colors)), result, tr('Bild einfügen'),
-                                       tr('Einfügen|Anpassungsdialog'), whole, hows)
+        dlg = imageimport.ImportDialog(self, img, imageimport.default_options(img, *box, how, len(c.colors), masked), result, tr('Bild einfügen'),
+                                       tr('Einfügen|Anpassungsdialog'), whole, hows, masked=masked)
         if not dlg.exec():
             return
         o = dlg.options()

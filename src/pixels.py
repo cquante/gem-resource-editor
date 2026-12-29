@@ -211,28 +211,43 @@ def flood(pix: Pix, x: int, y: int, mode: str = 'both') -> set[tuple[int, int]]:
     return seen
 
 
+def closed(solid: bytearray, w: int, h: int) -> bytearray:
+    """Shape without holes: everything the outside cannot reach across the edges of pixels."""
+    out = bytearray(b'\1') * (w * h)
+    todo = [i for i in {*range(w), *range((h - 1) * w, h * w), *range(0, h * w, w), *range(w - 1, h * w, w)} if not solid[i]]
+    for i in todo:
+        out[i] = 0
+    while todo:
+        i = todo.pop()
+        x = i % w
+        for n, inside in ((i - 1, x > 0), (i + 1, x < w - 1), (i - w, i >= w), (i + w, i < (h - 1) * w)):
+            if inside and out[n] and not solid[n]:
+                out[n] = 0
+                todo.append(n)
+    return out
+
+
+def grown(solid: bytearray, w: int, h: int) -> bytearray:
+    """Shape with a margin of one pixel, corners included."""
+    out = bytearray(solid)
+    for i, v in enumerate(solid):
+        if v:
+            x, y = i % w, i // w
+            for ny in range(max(0, y - 1), min(h, y + 2)):
+                for nx in range(max(0, x - 1), min(w, x + 2)):
+                    out[ny * w + nx] = 1
+    return out
+
+
 def auto_mask(pix: Pix, border: bool = False) -> Pix:
     """
     Mask from the image: value 0 reachable from the edge becomes transparent, everything
     else (including enclosed areas) opaque. border: add a margin of one pixel.
     """
     out = pix.copy()
-    w, h = pix.w, pix.h
-    outside: set[tuple[int, int]] = set()
-    edge: Iterable[tuple[int, int]] = ([(x, y) for x in range(w) for y in (0, h - 1)]
-                                       + [(x, y) for y in range(h) for x in (0, w - 1)])
-    for x, y in edge:
-        if pix.data[y * w + x] == 0 and (x, y) not in outside:
-            outside |= flood(pix, x, y, 'data')
-    out.mask = bytearray((x, y) not in outside for y in range(h) for x in range(w))
+    out.mask = closed(bytearray(v != 0 for v in pix.data), pix.w, pix.h)
     if border:
-        solid = out.mask[:]
-        for y in range(h):
-            for x in range(w):
-                if solid[y * w + x]:
-                    for ny in range(max(0, y - 1), min(h, y + 2)):
-                        for nx in range(max(0, x - 1), min(w, x + 2)):
-                            out.mask[ny * w + nx] = 1
+        out.mask = grown(out.mask, pix.w, pix.h)
     return out
 
 

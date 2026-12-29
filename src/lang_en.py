@@ -794,4 +794,8 @@ EN = {
     'Als PNG in einen Ordner exportieren …': 'Export as PNG to a folder …',
     '{n} Bilder: zum Exportieren in einen Ordner ziehen': '{n} pictures: drag them to a folder to export',
     '{n} Bilder exportiert': '{n} pictures exported',
+    'geschlossen, 1 Pixel Rand': 'closed, 1 pixel margin',
+    'geschlossen': 'closed',
+    'genau wie das Bild': 'exactly like the picture',
+    'ganze Fläche': 'whole area',
 }

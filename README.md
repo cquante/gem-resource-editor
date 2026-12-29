@@ -108,6 +108,10 @@ Dialogs, menus and alerts are exported as drawn on the screen. Color icons are e
 “Export as PNG to a folder …” in the context menu does the same without dragging. An image dragged from the tree onto a
 dialog gets an object there, without being copied.
 
+For icons, color icons and mouse cursors the dialog also suggests a mask: a closed area one pixel larger than the picture
+all around, if the background is transparent or plain. It can also be without the margin, exactly like the picture, or
+cover the whole area.
+
 In the pixel editor the picture becomes a movable cutout, or replaces the whole image, for color icons also in all color
 depths at once (images of their own for “selected” are dropped then). “From picture file …” in the context menu of a
 category and “Import image …” in the editor do the same without dragging. Any format Qt can read will do, such as PNG,
