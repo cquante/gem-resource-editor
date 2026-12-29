@@ -222,6 +222,21 @@ Files written by the editor and lying next to the resource are renewed with ever
 left alone. Names a language does not allow, or that it cannot tell apart (Pascal and GFA-Basic ignore upper and lower
 case), are reported and only appear as comments.
 
+### Translating
+
+“File → Translate → Write table of texts” creates a CSV file with all texts of the resource, for LibreOffice Calc for
+example (character set UTF-8, separator semicolon). The translation goes into the last column; empty cells stay
+untranslated. “Read translated table” shows what will change, and where there is a problem, before anything is taken over:
+
+- Not taken over are texts with characters the Atari does not have, templates with another number of input positions,
+  alerts with another structure, and texts whose original is no longer in the resource.
+- Notes point out texts that do not fit into their object, alert lines that are too long, different placeholders
+  (`%s`, `%d`) and underlined keys that change.
+- In menus, titles and boxes move to suit the new lengths, and shortcuts line up at the right edge again.
+
+Writing a new version of the table over the old one keeps the translations of all unchanged texts. Like any change, the
+texts reach the resource only with “Save”; so use “Save as” for a second language.
+
 ### Texts
 
 All fields work in the Atari character set, including control characters; the table on the right inserts any
@@ -268,6 +283,7 @@ Qt runs without a window, and the editor's settings are left untouched.
 | `src/namefiles.py` | brings name files up to date |
 | `src/header.py` | constants for C, Pascal, GFA-Basic and assembler |
 | `src/texteditors.py` | editors for strings, alerts and TEDINFOs |
+| `src/translation.py`, `src/translationdialog.py` | table of texts for translations |
 | `src/views.py`, `src/theme.py` | overviews; icons, GEM font and drawing helpers |
 | `src/rsc.py` | parser for RSC and name files |
 | `src/objdraw.py`, `src/dialogs.py`, `src/alerts.py`, `src/render.py`, `src/mforms.py` | drawing like the AES and VDI |

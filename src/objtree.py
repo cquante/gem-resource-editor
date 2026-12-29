@@ -11,6 +11,7 @@ the menu box from the number of the title (menu_sub in gemmnlib.c).
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, replace
 
 import rsc
@@ -283,6 +284,60 @@ class Menu:
         for n in (left, ba):
             state = state.with_obj(n, x=chars(state.get(n).x, gap - (a.w & 0xFF) + (b.w & 0xFF)))
         return in_order(exchange(exchange(state, self.active.obj, left, right), self.holder.obj, ba, bb))
+
+
+def span(menu: Menu) -> int:
+    """Characters the menu bar reaches to."""
+    last = menu.state.get(menu.titles[-1])
+    return sum(v & 0xFF for v in (menu.active.x, last.x, last.w))
+
+
+_SHORTCUT = re.compile(rb'(.*[^ ])( +)([\^\x01\x07][^ ]{1,5})|(.*[^ ])(  +)([^ ]{1,5})', re.S)
+
+
+def shortcut(text: bytes | None) -> tuple[bytes, bytes, bytes] | None:
+    """Entry, gap and key at its right edge: a character after ^, Shift or Alt, or something short after a wide gap."""
+    m = _SHORTCUT.fullmatch((text or b'').rstrip(b' '))
+    return (m.groups()[:3] if m[1] else m.groups()[3:]) if m else None
+
+
+def fit_menu(old: TreeState, new: TreeState) -> TreeState:
+    """After texts have changed: titles as wide as before beside their text, boxes wide enough for their entries,
+    keys in line at the right edge again."""
+    before, state = Menu(old), new
+    length = lambda s, n: len(s.get(n).text or b'')
+    for i, n in enumerate(before.titles):
+        delta = length(new, n) - length(old, n)
+        if delta:
+            state = state.with_obj(n, w=chars(state.get(n).w, delta))
+            state = Menu(state)._shift(state, i + 1, delta)
+    for i, b in enumerate(before.boxes):
+        box, items = state.get(b), before.state.get(b).children
+        if all(length(old, c) == length(new, c) for c in items):
+            continue
+        longest = lambda s: max((length(s, c) for c in items if (s.get(c).text or b'').strip(b'-')), default=0)
+        margin = min(1, max(0, (box.w & 0xFF) - longest(old)))
+        was = {c: k for c in items if (k := shortcut(old.get(c).text))}
+        edge = max((sum(map(len, k)) for k in was.values()), default=0)
+        lined = {c: k for c in was if sum(map(len, was[c])) == edge and (k := shortcut(state.get(c).text))}
+        for c, (label, _, keys) in lined.items():              # without the gap, which follows from the width
+            state = state.with_obj(c, text=label + b' ' * min(2, len(was[c][1])) + keys)
+        width = max(box.w & 0xFF, longest(state) + margin,
+                    *(length(state, c) + (box.w & 0xFF) - edge for c in lined))
+        for c, (label, _, keys) in lined.items():
+            gap = width - (box.w & 0xFF) + edge - len(label) - len(keys)
+            state = state.with_obj(c, text=label + b' ' * max(1, gap) + keys)
+        for c in items:
+            o = state.get(c)
+            if o.w & 0xFF == box.w & 0xFF:
+                line = o.text and not o.text.strip(b'-')
+                state = state.with_obj(c, w=o.w & 0xFF00 | width, **({'text': b'-' * width} if line and len(o.text) >= box.w & 0xFF else {}))
+        state = state.with_obj(b, w=box.w & 0xFF00 | width)
+    for b in before.boxes:                                     # what fitted on the screen still has to
+        was, now, room = old.get(b), state.get(b), before.holder.w & 0xFF
+        if (was.x & 0xFF) + (was.w & 0xFF) <= room < (now.x & 0xFF) + (now.w & 0xFF):
+            state = state.with_obj(b, x=chars(now.x, max(0, room - (now.w & 0xFF)) - (now.x & 0xFF)))
+    return state
 
 
 def is_menu(state: TreeState) -> bool:

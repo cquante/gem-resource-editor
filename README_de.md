@@ -229,6 +229,22 @@ Vom Editor geschriebene Dateien neben der Resource werden bei jedem Speichern er
 unberührt. Namen, die eine Sprache nicht erlaubt oder nicht unterscheiden kann (Pascal und GFA-Basic achten nicht auf
 Groß- und Kleinschreibung), meldet der Editor; sie stehen dann nur als Kommentar in der Datei.
 
+### Übersetzen
+
+„Datei → Übersetzen → Tabelle der Texte schreiben“ legt eine CSV-Datei mit allen Texten der Resource an, etwa für
+LibreOffice Calc (Zeichensatz UTF-8, Trennzeichen Semikolon). Die Übersetzung kommt in die letzte Spalte; leere Zellen
+bleiben unübersetzt. „Übersetzte Tabelle einlesen“ zeigt vor dem Übernehmen, was sich ändert und wo es klemmt:
+
+- Nicht übernommen werden Texte mit Zeichen, die der Atari nicht hat, Schablonen mit einer anderen Zahl von
+  Eingabestellen, Alerts mit anderem Aufbau und Texte, deren Original nicht mehr in der Resource steht.
+- Hinweise gibt es bei Texten, die nicht in ihr Objekt passen, bei zu langen Alert-Zeilen, bei anderen Platzhaltern
+  (`%s`, `%d`) und wenn eine unterstrichene Taste wechselt.
+- In Menüs rücken Titel und Kästen für die neuen Textlängen zurecht, Tastenkürzel stehen wieder am rechten Rand.
+
+Wer später eine neue Fassung der Tabelle über die alte schreibt, behält die Übersetzungen aller unveränderten Texte. In
+die Resource kommen die Texte wie jede Änderung erst mit „Speichern“; für eine zweite Sprache also „Speichern unter“
+benutzen.
+
 ### Texte
 
 Alle Felder arbeiten im Atari-Zeichensatz, auch mit Steuerzeichen; die Tabelle rechts fügt jedes Zeichen ein.
@@ -274,6 +290,7 @@ Qt läuft ohne Fenster, und die Einstellungen des Editors bleiben unberührt.
 | `src/namefiles.py` | hält Namensdateien aktuell |
 | `src/header.py` | Konstanten für C, Pascal, GFA-Basic und Assembler |
 | `src/texteditors.py` | Editoren für Strings, Alerts und TEDINFOs |
+| `src/translation.py`, `src/translationdialog.py` | Tabelle der Texte für Übersetzungen |
 | `src/views.py`, `src/theme.py` | Übersichten; Symbole, GEM-Schrift und Zeichenhilfen |
 | `src/rsc.py` | Parser für RSC- und Namensdateien |
 | `src/objdraw.py`, `src/dialogs.py`, `src/alerts.py`, `src/render.py`, `src/mforms.py` | Zeichnen wie AES und VDI |
