@@ -130,6 +130,18 @@ class Gui(unittest.TestCase):
         ed.delete_level()
         self.assertFalse(ed.element.modified)
 
+    def test_256_colors_in_any_dock_size(self):
+        ed = self.open('cicon', 0)
+        ed.add_level(8)
+        dock, area = self.w.docks['colors'], ed.panels['colors']
+        for height in range(150, 520, 7):                               # scroll bar appears and disappears
+            for width in (290, 291, 303, 340):
+                area.resize(width, height)
+                app.processEvents()
+        self.w.resizeDocks([dock], [330], Qt.Orientation.Vertical)
+        app.processEvents()
+        self.assertLessEqual(ed.swatches.rects()[-1][1].bottom(), ed.swatches.height())
+
     def test_clipboard_and_modes(self):
         ed = self.open('cicon', 0)
         img = QImage(4, 4, QImage.Format.Format_ARGB32)
@@ -211,7 +223,7 @@ class Gui(unittest.TestCase):
         app.processEvents()
         view = self.w.tabs.currentWidget()
         o = next(o for o in self.w.doc.res.trees[0].objects if o.type == 29)
-        view._open(view.nodes[o.index])                                 # double click on the object
+        view.activate(o.obj)                                 # double click on the object
         ed = self.w.tabs.currentWidget()
         self.assertIsInstance(ed, texteditors.TedEditor)
         before = ed.state
@@ -242,6 +254,109 @@ class Gui(unittest.TestCase):
         while ed.element.undo:
             self.w.undo()
         self.assertEqual(ed.state, before)
+
+    def test_gradient(self):
+        ed = self.open('cicon', 0)
+        c = ed.canvas
+        ed.set_mode('data')
+        ed.set_pen(0, False)
+        ed.set_pen(len(c.colors) - 1, True)
+        self.assertFalse(ed.dither_action.isVisible())
+        ed.tool_actions['select'].trigger()
+        self.drag(ed, (0, 0), (15, 7))
+        ed.tool_actions['gradient'].trigger()
+        self.assertTrue(ed.dither_action.isVisible())
+        before = c.pix.copy()
+        self.drag(ed, (0, 3), (15, 3))
+        self.assertEqual(c.sel, (0, 0, 16, 8))                          # the selection limits the gradient and stays
+        self.assertEqual((c.pix.pen_at(0, 5, 'data'), c.pix.pen_at(15, 5, 'data')), (0, len(c.colors) - 1))
+        self.assertEqual(c.pix.crop((0, 8, 32, 32)).data, before.crop((0, 8, 32, 32)).data)
+        self.w.undo()
+        self.assertTrue(c.pix.same(before))                             # one step
+        ed.tool_actions['radial'].trigger()
+        self.drag(ed, (8, 4), (8, 7), button=RIGHT)                     # right: colors swapped
+        self.assertEqual(c.pix.pen_at(8, 4, 'data'), len(c.colors) - 1)
+        self.drag(ed, (8, 4))                                           # no distance, no change
+        self.assertEqual(len(ed.element.undo), 1)
+
+    def window_drag(self, canvas, start, end):
+        """Through the window like a real mouse, not directly to the widget."""
+        win, at = self.w.windowHandle(), lambda p: canvas.mapTo(self.w, p)
+        QTest.mousePress(win, LEFT, pos=at(start))
+        QTest.mouseMove(win, at((start + end) / 2))
+        QTest.mouseMove(win, at(end))
+        QTest.mouseRelease(win, LEFT, pos=at(end))
+        app.processEvents()
+
+    def test_draw_through_window(self):
+        ed = self.open('icon', 0)
+        ed.set_pen(CLEAR, False)
+        app.processEvents()
+        self.window_drag(ed.canvas, QPoint(15, 15), QPoint(45, 15))
+        self.assertEqual([ed.state.pix(0).pen_at(x, 1) for x in range(1, 5)], [CLEAR] * 4)
+
+    def test_object_editor(self):
+        self.w.open_key(('dialog', 0))
+        app.processEvents()
+        ed = self.w.tabs.currentWidget()
+        self.assertFalse(self.w.docks['props'].isHidden())
+        self.assertTrue(self.w.docks['colors'].isHidden())
+        c, el = ed.canvas, ed.element
+        button = next(o for o in el.tree.objects if o.type == 26)
+        ed.activate(button.obj)
+        center = c.frame().center()
+        self.window_drag(c, center, center + QPoint(-19, -30))          # snaps to characters: -2, -2
+        s = el.state.get(button.obj)
+        self.assertEqual((s.x, s.y, s.w, s.h), (26, 8, 8, 1))
+        self.assertEqual((button.x, button.y), (26, 8))
+        corner = next(r for h, r in c.handles() if h == (1, 1)).center()
+        ed.step_box.setCurrentIndex(2)
+        self.window_drag(c, corner, corner + QPoint(13, 5))             # pixels: 8*8+13 = 9 characters + 5
+        s = el.state.get(button.obj)
+        self.assertEqual((s.w, s.h), (0x0509, 0x0501))
+        QTest.keyClick(c, Qt.Key.Key_Left)
+        QTest.keyClick(c, Qt.Key.Key_Left)
+        self.assertEqual(el.state.get(button.obj).x, 0x0619)
+        self.w.undo()
+        self.assertEqual(el.state.get(button.obj).x, 26)                # both key presses are one step
+        ed.text.textEdited.emit('Abbruch')
+        ed.flag_boxes[2].setChecked(False)
+        ed.threed.setCurrentIndex(3)
+        ed.threed.activated.emit(3)
+        ed.state_boxes[8].setChecked(True)
+        s = el.state.get(button.obj)
+        self.assertEqual((s.text, s.flags & 0x0607, s.state & 8), (b'Abbruch', 0x0605, 8))
+        QTest.keyClick(c, Qt.Key.Key_Escape)
+        self.assertEqual(ed.current, 0)
+        root = el.state.get(0)
+        ed.thick.setValue(-3)
+        ed.colors[0].activated.emit(4)
+        ed.type_box.setCurrentIndex(2)
+        ed.type_box.activated.emit(2)
+        r = el.state.get(0)
+        self.assertEqual((r.type, r.spec), (27, root.spec & 0xFF00FFF0 | 0x00FD0004))
+        self.window_drag(c, QPoint(3, 3) + c.frame().topLeft(), c.frame().topLeft() + QPoint(60, 60))
+        self.assertEqual((el.state.get(0).x, el.state.get(0).y), (root.x, root.y))      # the root stays
+        self.assertIn('●', self.w.nodes['dialog', 0].text(0))
+        state = el.state
+        self.assertTrue(self.w.save())
+        self.assertEqual(Document(self.w.doc.path).of_kind('dialog')[0].state, state)
+        ed.select(button.obj)
+        ed.text.textEdited.emit('Nochmal')
+        self.assertEqual(ed.objects()[button.obj].text, b'Nochmal')
+        for key in editor.objdraw.SCREEN_MODES:
+            self.w.set_screen(key)
+
+    def test_menu_editor(self):
+        self.w.open_key(('menu', 1))
+        app.processEvents()
+        ed = self.w.tabs.currentWidget()
+        item = next(o for o in ed.element.tree.objects if o.text == b'  Quit')
+        ed.canvas.picked.emit(item.index)
+        self.assertEqual(ed.current, item.obj)
+        ed.text.textEdited.emit('  Beenden   ^Q')
+        self.assertTrue(self.w.save())
+        self.assertEqual(Document(self.w.doc.path).of_kind('menu')[0].state.get(item.obj).text, b'  Beenden   ^Q')
 
     def test_cursor_file(self):
         self.w.load(common.write(rscbuild.cursors().build()))

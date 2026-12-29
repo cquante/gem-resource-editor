@@ -53,6 +53,26 @@ class Pixels(unittest.TestCase):
         self.assertTrue(r.rotate().rotate().rotate().same(p))
         self.assertTrue(p.shift(1, 1).shift(-1, -1).same(p))
 
+    def test_gradient(self):
+        area = pixels.rectangle(0, 0, 15, 3, True)
+        black_white = [0xFFFFFF, 0]
+        for dither in (True, False):
+            p = Pix.blank(16, 4, True)
+            pixels.gradient(p, area, (0, 0), (15, 0), (1, 0), black_white, dither=dither)
+            dark = [sum(p.pen_at(x, y) == 1 for y in range(4)) for x in range(16)]
+            self.assertEqual((dark[0], dark[15]), (4, 0))
+            thirds = [sum(dark[i:i + 4]) for i in range(0, 16, 4)]
+            self.assertEqual(thirds, sorted(thirds, reverse=True))
+            self.assertEqual(any(0 < d < 4 for d in dark), dither)
+        gray = [i * 0x010101 for i in range(256)]
+        p = Pix.blank(16, 4, False)
+        pixels.gradient(p, area, (0, 0), (15, 0), (0, 255), gray, dither=False)
+        self.assertEqual(list(p.data[:16]), sorted(p.data[:16]))
+        self.assertGreater(len(set(p.data)), 14)
+        p = Pix.blank(9, 9, True)
+        pixels.gradient(p, pixels.rectangle(0, 0, 8, 8, True), (4, 4), (4, 8), (1, CLEAR), black_white, True)
+        self.assertEqual((p.pen_at(4, 4), p.pen_at(0, 0), p.pen_at(4, 0)), (1, CLEAR, CLEAR))
+
     def test_auto_mask(self):
         p = Pix.blank(8, 8, True)
         for q in pixels.rectangle(2, 2, 5, 5, False):

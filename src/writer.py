@@ -20,8 +20,8 @@ import filemap
 import rsc
 from i18n import tr
 from pixels import pack, stride_of
-from rsc import (HEADER_FIELDS, INDIRECT, SIZEOF_BITBLK, SIZEOF_CICON, SIZEOF_ICONBLK, SIZEOF_OBJECT,
-                 SIZEOF_TEDINFO, Reader, RscError)
+from rsc import (HEADER_FIELDS, INDIRECT, SIZEOF_BITBLK, SIZEOF_CICON, SIZEOF_ICONBLK, SIZEOF_TEDINFO, Reader,
+                 RscError)
 
 NIL = 0xFFFFFFFF
 PLAIN_SPEC = (20, 25, 27, 33)           # ob_spec is not a reference: G_BOX, G_IBOX, G_BOXCHAR, G_CICON
@@ -159,7 +159,7 @@ class Patcher:
             text(h['frstr'] + 4 * i)
         for o in self.res.objects:
             if o.text is not None:
-                used.append((-1, o.spec, o.spec + len(o.text) + 1))
+                used.append((self.spec_at(o), o.spec, o.spec + len(o.text) + 1))
             if o.ted is not None:
                 for k in (0, 4, 8):
                     text(o.ted.offset + k)
@@ -303,6 +303,33 @@ class Patcher:
             state.txtlen, state.tmplen))))
         return moves
 
+    # ------------------------------------------------------------------ Object trees
+
+    @staticmethod
+    def spec_at(o: rsc.Object) -> int:
+        """Where the value of ob_spec is stored."""
+        return o.raw_spec if o.flags & INDIRECT else o.offset + 12
+
+    def write_tree(self, index: int, state):
+        def objects() -> dict[int, rsc.Object]:
+            return {o.obj: o for o in self.res.trees[index].objects if o.tree == index}
+
+        moves, own = [], objects()
+        for s in state.objects:
+            if s.text is not None and s.text != own[s.obj].text:
+                moves.append(self.put_text(self.spec_at(own[s.obj]), s.text))
+                own = objects()
+        for s in state.objects:
+            o = own[s.obj]
+            if s.spec is not None and s.spec != o.spec:
+                at = self.spec_at(o)
+                self.r.check(at, 4)
+                self.data[at:at + 4] = self.pack('I', s.spec)
+            self.data[o.offset + 6:o.offset + 12] = self.pack('3H', s.ext_type << 8 | s.type, s.flags, s.state)
+            self.data[o.offset + 16:o.offset + 24] = self.pack('4H', s.x, s.y, s.w, s.h)
+        self.parse()
+        return moves
+
     def finish(self) -> bytes:
         return bytes(self.data)
 
@@ -310,13 +337,15 @@ class Patcher:
 def apply(data: bytes, elements) -> bytes:
     """Work in all changed elements."""
     p = Patcher(data)
-    where = {id(e): e.offset for e in elements if e.kind not in ('cicon', 'string', 'alert')}
+    where = {id(e): e.offset for e in elements if e.kind not in ('cicon', 'string', 'alert', 'menu', 'dialog')}
     try:
         for e in elements:
             if e.kind == 'cicon':
                 moves = p.write_cicon(e.cicon_index, e.state)
             elif e.kind in ('string', 'alert'):
                 moves = p.write_string(e.index, e.state)
+            elif e.kind in ('menu', 'dialog'):
+                moves = p.write_tree(e.index, e.state)
             elif e.kind == 'ted':
                 moves = p.write_ted(where[id(e)], e.state)
             elif e.kind == 'icon':

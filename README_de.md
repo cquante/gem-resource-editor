@@ -12,15 +12,17 @@ und Mauszeiger so, wie das AES von EmuTOS sie auf den Bildschirm bringt.
 
 ![Alert-Editor mit mitlaufender Vorschau](docs/alert.png)
 
+![Dialog-Editor](docs/dialog.png)
+
 ## Stand
 
 | Kategorie | Ansehen | Bearbeiten |
 |---|---|---|
 | Icons, Farb-Icons, Bitmaps, Mauszeiger | ja | ja |
 | Strings, Alerts, TEDINFOs | ja | ja |
-| Menüs, Dialoge | ja | geplant |
+| Menüs, Dialoge | ja | Lage, Größe, Flags, Status, Farben, Texte |
 
-Elemente lassen sich noch nicht hinzufügen oder löschen.
+Elemente und Objekte lassen sich noch nicht hinzufügen, löschen oder umordnen.
 
 Unterstützt werden das Atari-Format (Big-Endian), PC-GEM (Little-Endian), das große Format mit 32-Bit-Offsets und
 die Farb-Icon-Erweiterung. Namensdateien (`.HRD`, `.DEF`, `.RSD`, `.DFN`, `.RSO`, `.RSM`) neben der RSC werden gelesen.
@@ -67,9 +69,21 @@ verloren geht, auch der Rückgängig-Verlauf bleibt. Geänderte Knoten tragen de
 | O, Umschalt+O | Ellipse, gefüllt | +, −, 0 | Zoom, einpassen |
 | F | Füllen | Strg+Mausrad | Zoom |
 | I | Pipette | mittlere Maustaste | Ausschnitt verschieben |
+| D, Umschalt+D | Verlauf, linear oder radial | | |
 | S | Auswahl | Pfeiltasten | Auswahl oder ganzes Bild verschieben |
 
 Die linke Maustaste malt mit der ersten, die rechte mit der zweiten Farbe (anfangs „durchsichtig“).
+
+Verläufe gehen von der ersten zur zweiten Farbe, vom Anfang bis zum Ende der gezogenen Strecke. Sie füllen die
+Auswahl oder ohne Auswahl die zusammenhängende Fläche unter dem Startpunkt. Zwischentöne kommen aus der Palette und
+werden gerastert; der Knopf neben dem Auswahlwerkzeug schaltet das ab.
+
+### Dialoge und Menüs
+
+Ein Klick wählt ein Objekt, Ziehen verschiebt es, die Anfasser ändern die Größe. Die Pfeiltasten tun dasselbe (mit
+Umschalt: Größe), Esc wählt das Elternobjekt. Positionen rasten auf Zeichen, halben Zeichen oder Pixeln ein. Rechts
+stehen Typ, Text, Lage, Flags, Status, 3D-Art und das Aussehen von Kästen. Ein Doppelklick öffnet Bild oder TEDINFO
+eines Objekts. Hinweise melden Objekte, die nicht anklickbar sind, oder einen Dialog, der sich nicht verlassen lässt.
 
 ### Texte
 
@@ -78,8 +92,7 @@ Alle Felder arbeiten im Atari-Zeichensatz, auch mit Steuerzeichen; die Tabelle r
 - **Alerts:** Symbol, Zeilen und Knöpfe einzeln oder als Alert-String, mit Vorschau wie von `form_alert()` und
   Hinweisen auf die Grenzen von EmuTOS und Atari-TOS.
 - **TEDINFOs:** Text, Schablone und Gültigkeit untereinander, dazu Schrift (auch GDOS), Ausrichtung, Rahmen und
-  Farben. `te_txtlen` und `te_tmplen` folgen den Texten. Ein Doppelklick auf ein Textobjekt in der Objektliste
-  eines Dialogs öffnet seine TEDINFO.
+  Farben. `te_txtlen` und `te_tmplen` folgen den Texten.
 
 ## Speichern
 
@@ -106,6 +119,7 @@ Qt läuft ohne Fenster, und die Einstellungen des Editors bleiben unberührt.
 | `src/document.py` | geöffnete Datei, Elemente mit Stand und Rückgängig-Verlauf |
 | `src/writer.py` | Änderungen in die RSC-Datei schreiben |
 | `src/imageeditor.py`, `src/canvas.py`, `src/pixels.py` | Pixeleditor, Zeichenfläche, Rechenschritte |
+| `src/objecteditor.py` | Editor für Dialoge und Menüs |
 | `src/texteditors.py` | Editoren für Strings, Alerts und TEDINFOs |
 | `src/views.py`, `src/theme.py` | Übersichten; Symbole, GEM-Schrift und Zeichenhilfen |
 | `src/rsc.py` | Parser für RSC- und Namensdateien |

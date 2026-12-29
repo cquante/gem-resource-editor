@@ -30,22 +30,22 @@ import objinfo
 import rsc
 import theme
 import writer
-from document import Document, ImageElement, TextElement
+from document import Document, ImageElement, TextElement, TreeElement
 from i18n import N_, tr
 from imageeditor import ImageEditor
+from objecteditor import ObjectEditor
 from palettes import PALETTES
 from texteditors import EDITORS, TextEditor
-from views import KEY, CategoryView, DetailView, FileOverview
+from views import KEY, CategoryView, ErrorView, FileOverview
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.2'
+VERSION = '0.3'
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
               ('cursor', N_('Mauszeiger')))
 IMAGE_KINDS = ('icon', 'cicon', 'image', 'cursor')
 DOCKS = (('colors', N_('Farben')), ('levels', N_('Farbstufen')), ('preview', N_('Vorschau')),
          ('props', N_('Eigenschaften')))
-LATER = N_('Hier nur zur Ansicht; der Editor dafür folgt in einer späteren Ausbaustufe.')
 DOT = ' ●'                             # marks “changed, not yet in the file”
 
 
@@ -291,12 +291,7 @@ class MainWindow(QMainWindow):
 
     def keys_of(self, cat: str) -> list[tuple[tuple, str]]:
         """Elements of a category: (key, label)."""
-        doc, names = self.doc, self.doc.names
-        if cat in ('menu', 'dialog'):
-            return [((cat, t.index), names.trees.get(t.index, '') if names and names.trees.get(t.index)
-                     else tr('Baum {n}', n=t.index))
-                    for t in doc.res.trees if dialogs.is_menu(t, names) == (cat == 'menu')]
-        return [((cat, e.index), e.title) for e in doc.of_kind(cat)]
+        return [((cat, e.index), e.title) for e in self.doc.of_kind(cat)]
 
     def _build_tree(self):
         self.tree.clear()
@@ -331,7 +326,7 @@ class MainWindow(QMainWindow):
             it.setIcon(0, theme.tile_icon(self.draw_element(el), QSize(20, 20)))
 
     def element(self, key: tuple | None) -> ImageElement | TextElement | None:
-        """The editable element of a node; None for the file, categories, menus and dialogs."""
+        """The editable element of a node; None for the file and categories."""
         return next((e for e in self.doc.elements if (e.kind, e.index) == key), None)
 
     def draw_element(self, el: ImageElement):
@@ -430,8 +425,12 @@ class MainWindow(QMainWindow):
             ed.pinned.connect(lambda: self.keep(key))
             ed.status.connect(self.statusBar().showMessage)
             return ed
-        if el is not None and el.state is not None:
-            ed = ImageEditor(self.doc, el, self.pal, self.screen_mode.aspect)
+        if el.state is not None:
+            if isinstance(el, TreeElement):
+                ed = ObjectEditor(self.doc, el, lambda: (self.screen_mode, self.pal, self.threed))
+                ed.opened.connect(self._open_item)
+            else:
+                ed = ImageEditor(self.doc, el, self.pal, self.screen_mode.aspect)
             ed.pinned.connect(lambda: self.keep(key))
             ed.status.connect(self.statusBar().showMessage)
             for name, panel in ed.panels.items():
@@ -442,11 +441,7 @@ class MainWindow(QMainWindow):
                 ed.panels[name] = area
                 self.docks[name].widget().addWidget(area)
             return ed
-        view = DetailView('' if el is not None else tr(LATER))
-        view.status.connect(self.statusBar().showMessage)
-        view.opened.connect(self._open_item)
-        self._fill_detail(view, key)
-        return view
+        return ErrorView(self.tab_title(key), el.error or '')
 
     def _open_item(self, target: rsc.Item | rsc.Object):
         """Double click in the object list of a dialog: edit the image or TEDINFO."""
@@ -463,21 +458,6 @@ class MainWindow(QMainWindow):
         raw = self.doc.res.strings[index].raw
         return alerts.render(raw, self.screen_mode, self.pal, self.threed)[1] if alerts.is_alert(raw) else None
 
-    def _fill_detail(self, view: DetailView, key: tuple):
-        cat, n = key
-        view.title.setText(self.tab_title(key))
-        drawing, tree, rows = None, None, []
-        if cat in ('menu', 'dialog'):
-            tree = self.doc.res.trees[n]
-            drawing = self.draw_tree(n)
-            if tree.error:
-                rows = [(tr('Fehler'), tree.error, False)]
-        else:
-            rows = [(tr('Fehler'), self.element(key).error or '', False)]
-        view.set_drawing(drawing, 1, self.screen_mode.aspect)
-        view.set_tree(tree, self.doc.names)
-        view.set_values(rows)
-
     def close_tab(self, i: int):
         """Closing loses nothing: the state lives in the node."""
         if i > 0:
@@ -489,7 +469,7 @@ class MainWindow(QMainWindow):
         if self.loose == key:
             self.loose = None
         self.tabs.removeTab(i)
-        if isinstance(w, ImageEditor):
+        if isinstance(w, (ImageEditor, ObjectEditor)):
             for name, area in w.panels.items():
                 self.docks[name].widget().removeWidget(area)
                 area.deleteLater()
@@ -506,8 +486,8 @@ class MainWindow(QMainWindow):
         w = self.tabs.widget(i)
         if w is self.overview and self.doc is not None and self._stale:
             self.show_overview()
-        elif isinstance(w, DetailView):
-            self._fill_detail(w, self._key_at(i)) if self._key_at(i) else None
+        elif isinstance(w, ObjectEditor):
+            w.reload()                                         # texts and images may have changed elsewhere
         self._show_docks()
         self._update_actions()
         self._select_node(self.where if i == 0 else self._key_at(i))
@@ -520,12 +500,12 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ Docks
 
     def _show_docks(self):
-        ed = self.current_editor()
+        panels = getattr(self.tabs.currentWidget(), 'panels', {})
         for key, d in self.docks.items():
-            if ed is not None:
-                d.widget().setCurrentWidget(ed.panels[key])
-            d.setVisible(ed is not None and self.dock_wanted[key])
-        if ed is not None and self._fresh_layout:
+            if key in panels:
+                d.widget().setCurrentWidget(panels[key])
+            d.setVisible(key in panels and self.dock_wanted[key])
+        if self.current_editor() is not None and self._fresh_layout:
             self._fresh_layout = False
             self.docks['levels'].raise_()
             QTimer.singleShot(0, lambda: self.resizeDocks([self.docks[k] for k in ('colors', 'levels', 'preview')],
@@ -577,7 +557,8 @@ class MainWindow(QMainWindow):
             def draw(n):
                 r = self.draw_alert(n) if cat == 'alert' else self.draw_tree(n)
                 return theme.to_qimage(r) if r else None
-            view.show_tiles(title, [(k, text, lambda n=k[1]: draw(n)) for k, text in keys], QSize(300, 180))
+            view.show_tiles(title, [(k, text + (DOT if self.element(k).modified else ''), lambda n=k[1]: draw(n))
+                                    for k, text in keys], QSize(300, 180))
         elif cat == 'string':
             view.show_table(title, [tr('Nr.'), tr('Name'), tr('Text')],
                             [((cat, e.index), [mark(e) + str(e.index), e.name, rsc.to_edit(e.state.text) if e.state else e.error])
@@ -603,7 +584,7 @@ class MainWindow(QMainWindow):
                 if isinstance(el, ImageElement):
                     self._node_icon(it, el)
             w = self.tabs_by_key.get(key)
-            if isinstance(w, (ImageEditor, TextEditor)):
+            if isinstance(w, (ImageEditor, TextEditor, ObjectEditor)):
                 w.reload()
         else:
             self._after_save()
@@ -661,13 +642,11 @@ class MainWindow(QMainWindow):
     def _redraw(self):
         if self.doc is None:
             return
-        for key, w in self.tabs_by_key.items():
+        for w in self.tabs_by_key.values():
             if isinstance(w, ImageEditor):
                 w.set_palette(self.pal, self.screen_mode.aspect)
-            elif isinstance(w, TextEditor):
+            elif isinstance(w, (TextEditor, ObjectEditor)):
                 w.reload()
-            else:
-                self._fill_detail(w, key)
         for e in self.doc.images:
             self._node_icon(self.nodes[e.kind, e.index], e)
         self._stale = True

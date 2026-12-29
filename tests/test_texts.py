@@ -94,5 +94,37 @@ class Texts(unittest.TestCase):
         self.assertEqual(content(again.data), content(before))
 
 
+class Trees(unittest.TestCase):
+    def test_objects(self):
+        for kw in FORMATS:
+            doc = document(**kw)
+            dialog, menu = doc.of_kind('dialog')[0], doc.of_kind('menu')[0]
+            for el in (dialog, menu):
+                for o in el.state.objects:
+                    ch = {'x': o.x ^ 0x0301, 'h': o.h + 1, 'flags': o.flags ^ 0x0201, 'state': o.state ^ 0x20}
+                    if o.text is not None:
+                        ch['text'] = o.text + b' l\x84nger'
+                    if o.spec is not None:
+                        ch['spec'] = o.spec ^ 0x01020304
+                    doc.edit(el, el.state.with_obj(o.obj, **ch))
+            out = doc.build()
+            doc.verify(out)
+            again = Document(write(out))
+            self.assertEqual([e.state for e in again.trees], [dialog.state, menu.state])
+            self.assertEqual([e.state for e in again.images], [e.state for e in doc.images])
+            for el in (dialog, menu):
+                doc.revert(el)
+            self.assertEqual(doc.build(), doc.data)
+
+    def test_same_length_changes_in_place(self):
+        doc = document()
+        el = doc.of_kind('dialog')[0]
+        o = next(o for o in el.state.objects if o.text == b'OK')
+        doc.edit(el, el.state.with_obj(o.obj, text=b'Ja', x=27))
+        out = doc.build()
+        self.assertEqual(len(out), len(doc.data))
+        self.assertEqual(sum(a != b for a, b in zip(out, doc.data)), 3)
+
+
 if __name__ == '__main__':
     unittest.main()

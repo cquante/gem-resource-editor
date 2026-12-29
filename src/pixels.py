@@ -22,6 +22,9 @@ CLEAR = -1
 MODES = ('both', 'data', 'mask')
 Rect = tuple[int, int, int, int]            # x0, y0, x1, y1 (end exclusive)
 
+STEPS = 64                                  # shades computed for a gradient
+BAYER = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
+
 _BIT = [bytes(0x31 if v >> p & 1 else 0x30 for v in range(256)) for p in range(8)]
 
 
@@ -242,6 +245,60 @@ def distance(a: int, b: int) -> int:
 
 def nearest(rgb: int, colors: list[int]) -> int:
     return min(range(len(colors)), key=lambda i: distance(rgb, colors[i]))
+
+
+def _ramp(first: int, second: int, colors: list[int], dither: bool) -> list[tuple[int, int, float]]:
+    """For each step from first to second: two pens and the share of the second one."""
+    out = []
+    for step in range(STEPS + 1):
+        t = step / STEPS
+        if min(first, second) < 0:                         # to or from transparent: only these two pens
+            out.append((first, second, t))
+            continue
+        rgb = lambda c: (c >> 16, c >> 8 & 255, c & 255)
+        want = tuple(a + (b - a) * t for a, b in zip(rgb(colors[first]), rgb(colors[second])))
+        off = lambda c: 3 * (c[0] - want[0]) ** 2 + 6 * (c[1] - want[1]) ** 2 + (c[2] - want[2]) ** 2
+        near = sorted(range(len(colors)), key=lambda i: off(rgb(colors[i])))[:8]
+        best, pair = off(rgb(colors[near[0]])), (near[0], near[0], 0.0)
+        if step in (0, STEPS):
+            pair = (second, second, 0.0) if step else (first, first, 0.0)
+        elif dither:
+            pens = sorted({*near, first, second})
+            for i, a in enumerate(pens):
+                for b in pens[i + 1:]:
+                    ca, cb = rgb(colors[a]), rgb(colors[b])
+                    d = tuple(q - p for p, q in zip(ca, cb))
+                    n = 3 * d[0] ** 2 + 6 * d[1] ** 2 + d[2] ** 2
+                    if not n:
+                        continue
+                    k = sum(f * e * (w - p) for f, e, w, p in zip((3, 6, 1), d, want, ca)) / n
+                    k = max(0.0, min(1.0, k))
+                    # similar colors make a calmer pattern than strongly different ones
+                    err = off(tuple(p + e * k for p, e in zip(ca, d))) + 0.2 * n * k * (1 - k)
+                    if err < best:
+                        best, pair = err, (a, b, k)
+        out.append(pair)
+    return out
+
+
+def gradient(pix: Pix, area: Iterable[tuple[int, int]], start: tuple[int, int], end: tuple[int, int],
+             pens: tuple[int, int], colors: list[int], radial: bool = False, dither: bool = True,
+             mode: str = 'both', aspect: int = 1) -> None:
+    """
+    Color gradient from pens[0] at `start` to pens[1] at `end`; radial: `start` is the center.
+    In-between shades are the closest available colors, mixed by an ordered pattern if `dither`.
+    """
+    dx, dy = end[0] - start[0], (end[1] - start[1]) * aspect
+    length = dx * dx + dy * dy
+    if not length:
+        return
+    ramp = _ramp(*pens, colors, dither)
+    for x, y in area:
+        px, py = x - start[0], (y - start[1]) * aspect
+        t = ((px * px + py * py) / length) ** 0.5 if radial else (px * dx + py * dy) / length
+        a, b, share = ramp[round(max(0.0, min(1.0, t)) * STEPS)]
+        limit = (BAYER[y & 3][x & 3] + 0.5) / 16 if dither else 0.5
+        pix.put(x, y, b if share > limit else a, mode)
 
 
 def convert(pix: Pix, source: list[int], target: list[int], masked: bool) -> Pix:

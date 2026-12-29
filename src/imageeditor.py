@@ -14,7 +14,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from PyQt6.QtCore import QRect, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QAction, QActionGroup, QColor, QImage, QIcon, QKeySequence, QPainter, QPen, QPixmap
+from PyQt6.QtGui import (QAction, QActionGroup, QBrush, QColor, QImage, QIcon, QKeySequence, QLinearGradient, QPainter, QPen,
+                         QPixmap, QRadialGradient)
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
                              QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea,
                              QSizePolicy, QSpinBox, QToolBar, QToolButton, QToolTip, QVBoxLayout, QWidget)
@@ -24,7 +25,7 @@ import pixels
 import render
 import rsc
 import theme
-from canvas import Canvas, pen_text, pix_image
+from canvas import GRADIENTS, Canvas, pen_text, pix_image
 from document import Document, ImageElement, ImageState, level_colors
 from i18n import N_, tr
 from pixels import CLEAR, Pix
@@ -37,11 +38,15 @@ TOOL_INFO = (
     ('frect', N_('Rechteck gefüllt'), 'Shift+R', 'draw-rectangle'),
     ('ellipse', N_('Ellipse (Umschalt: Kreis)'), 'O', 'draw-ellipse'),
     ('fellipse', N_('Ellipse gefüllt'), 'Shift+O', 'draw-ellipse'),
-    ('fill', N_('Füllen'), 'F', 'fill-color'), ('pick', N_('Pipette'), 'I', 'color-picker'),
+    ('fill', N_('Füllen'), 'F', 'fill-color'),
+    ('gradient', N_('Verlauf linear: von der ersten zur zweiten Farbe ziehen; füllt die Auswahl, sonst die '
+                    'zusammenhängende Fläche (Umschalt: gerade oder 45°)'), 'D', ''),
+    ('radial', N_('Verlauf radial: von der Mitte nach außen ziehen'), 'Shift+D', ''),
+    ('pick', N_('Pipette'), 'I', 'color-picker'),
     ('select', N_('Auswahl (Ziehen verschiebt, mit Strg als Kopie)'), 'S', 'select-rectangular'),
 )
 MODE_INFO = (('both', N_('Bild + Maske')), ('data', N_('Nur Bild')), ('mask', N_('Nur Maske')))
-SHAPE_ICONS = ('rect', 'frect', 'ellipse', 'fellipse')
+SHAPE_ICONS = ('rect', 'frect', 'ellipse', 'fellipse', 'gradient', 'radial')
 PNG_FILTER = N_('PNG-Bilder (*.png)')
 IMAGE_FILTER = N_('Bilder (*.png *.gif *.bmp *.xpm *.jpg);;Alle Dateien (*)')
 
@@ -97,6 +102,11 @@ class Swatches(QWidget):
         super().__init__()
         self.ed = editor
         self.setMouseTracking(True)
+        # The scroll area takes the scroll bar into account itself; setting a minimum height on
+        # every resize instead made the two switch each other on and off without end.
+        policy = QSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
 
     def pens(self) -> list[int]:
         if self.ed.mode == 'mask':
@@ -107,13 +117,13 @@ class Swatches(QWidget):
             return [CLEAR, 1]
         return first + list(range(n))
 
-    def layout_info(self) -> tuple[int, int]:
+    def layout_info(self, width: int) -> tuple[int, int]:
         n = len(self.ed.canvas.colors)
         cols = 16 if n > 16 else 8
-        return cols, max(12, min(30, (max(self.width(), 200) - 2) // cols))
+        return cols, max(12, min(30, (max(width, 200) - 2) // cols))
 
-    def rects(self) -> list[tuple[int, QRect]]:
-        cols, c = self.layout_info()
+    def rects(self, width: int = 0) -> list[tuple[int, QRect]]:
+        cols, c = self.layout_info(width or self.width())
         pens, top, out = self.pens(), 0, []
         if len(pens) > 2 and pens[0] == CLEAR:
             out.append((CLEAR, QRect(1, 1, c * 2 - 2, c - 3)))
@@ -123,11 +133,17 @@ class Swatches(QWidget):
         return out
 
     def refresh(self):
-        self.setMinimumHeight(self.rects()[-1][1].bottom() + 6)
+        self.updateGeometry()
         self.update()
 
-    def resizeEvent(self, event):
-        self.refresh()
+    def heightForWidth(self, width: int) -> int:
+        return self.rects(width)[-1][1].bottom() + 6
+
+    def sizeHint(self) -> QSize:
+        return QSize(250, self.heightForWidth(250))
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(200, self.heightForWidth(200))
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -269,6 +285,11 @@ class ImageEditor(QWidget):
             self.tool_actions[key] = a
             if key in SHAPE_ICONS:
                 a.setIcon(self._shape_icon(key))
+        self.dither_action = self._action('', tr('Verlauf rastern: Zwischentöne aus Bildpunkten mischen'),
+                                          lambda on: setattr(self.canvas, 'dither', on), checkable=True)
+        self.dither_action.setIcon(self._shape_icon('dither'))
+        self.dither_action.setChecked(True)
+        self.dither_action.setVisible(False)
         self.tool_actions['pencil'].setChecked(True)
         self.bar.addSeparator()
         c = self.canvas
@@ -334,13 +355,28 @@ class ImageEditor(QWidget):
         pm.setDevicePixelRatio(2)
         pm.fill(Qt.GlobalColor.transparent)
         p = QPainter(pm)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, 'ellipse' in key)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, 'ellipse' in key or key == 'radial')
         brush = QApplication.palette().windowText()
         p.setPen(QPen(brush, 1.5))
-        if key[0] == 'f':
-            p.setBrush(brush)
         r = QRect(4, 5, 14, 12)
-        p.drawEllipse(r) if 'ellipse' in key else p.drawRect(r)
+        if key in GRADIENTS or key == 'dither':
+            solid = brush.color()
+            clear = QColor(solid.red(), solid.green(), solid.blue(), 0)
+            if key == 'dither':
+                for y in range(3, 19, 2):
+                    for x in range(3, 19, 2):
+                        if x + y < 21 or (x + y) % 4 == 0:
+                            p.fillRect(x, y, 1 if x + y > 15 else 2, 1 if x + y > 15 else 2, solid)
+                p.end()
+                return QIcon(pm)
+            g = QLinearGradient(4, 0, 18, 0) if key == 'gradient' else QRadialGradient(11, 11, 8)
+            g.setColorAt(0, solid)
+            g.setColorAt(1, clear)
+            p.setPen(QPen(brush, 1))
+            p.setBrush(QBrush(g))
+        elif key[0] == 'f':
+            p.setBrush(brush)
+        p.drawEllipse(r) if 'ellipse' in key or key == 'radial' else p.drawRect(r)
         p.end()
         return QIcon(pm)
 
@@ -349,6 +385,7 @@ class ImageEditor(QWidget):
             a.setIcon(theme.icon(name))
         for key in SHAPE_ICONS:
             self.tool_actions[key].setIcon(self._shape_icon(key))
+        self.dither_action.setIcon(self._shape_icon('dither'))
 
     def _colors_panel(self) -> QWidget:
         w = QWidget()
@@ -636,8 +673,9 @@ class ImageEditor(QWidget):
             self.set_pen(pen, second)
 
     def set_tool(self, key: str):
-        if key != 'select':
+        if key != 'select' and key not in GRADIENTS:
             self.canvas.select(None)
+        self.dither_action.setVisible(key in GRADIENTS)
         self.canvas.tool = key
 
     def set_grid(self, on: bool):

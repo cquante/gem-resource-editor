@@ -21,7 +21,9 @@ from pathlib import Path
 from typing import Callable
 
 import alerts
+import dialogs
 import mforms
+import objinfo
 import render
 import rsc
 import writer
@@ -335,6 +337,84 @@ class TextElement:
                 setattr(o.ted, k, getattr(self.state, k))
 
 
+@dataclass(frozen=True)
+class ObjState:
+    """One object of a tree; x … h and flags as stored in the file."""
+    obj: int
+    type: int
+    ext_type: int
+    flags: int
+    state: int
+    x: int
+    y: int
+    w: int
+    h: int
+    spec: int | None = None            # G_BOX, G_IBOX, G_BOXCHAR: character, border, color word
+    text: bytes | None = None          # G_STRING, G_BUTTON, G_TITLE
+
+
+OBJ_FIELDS = ('type', 'ext_type', 'flags', 'state', 'x', 'y', 'w', 'h')
+
+
+@dataclass(frozen=True)
+class TreeState:
+    objects: tuple[ObjState, ...]
+
+    def get(self, obj: int) -> ObjState | None:
+        return next((o for o in self.objects if o.obj == obj), None)
+
+    def with_obj(self, obj: int, **changes) -> TreeState:
+        return TreeState(tuple(replace(o, **changes) if o.obj == obj else o for o in self.objects))
+
+
+def own_objects(tree: rsc.Tree) -> list[rsc.Object]:
+    """Objects of the tree, without those that belong to another one (overlapping trees)."""
+    return [o for o in tree.objects if o.tree == tree.index]
+
+
+def read_tree(tree: rsc.Tree) -> TreeState:
+    return TreeState(tuple(ObjState(
+        o.obj, *(getattr(o, k) for k in OBJ_FIELDS), spec=o.spec if o.type in objinfo.BOX_TYPES else None,
+        text=o.text if o.error is None else None) for o in own_objects(tree)))
+
+
+@dataclass(eq=False)
+class TreeElement:
+    """Object tree: a menu ('menu') or a dialog ('dialog')."""
+    kind: str
+    index: int                         # tree number
+    tree: rsc.Tree
+    name: str = ''
+    error: str | None = None
+    state: TreeState | None = None
+    saved: TreeState | None = None
+    undo: list = field(default_factory=list)
+    redo: list = field(default_factory=list)
+    merge_key: object = None
+
+    @property
+    def modified(self) -> bool:
+        return self.state != self.saved
+
+    @property
+    def title(self) -> str:
+        return self.name or tr('Baum {n}', n=self.index)
+
+    def sync(self) -> None:
+        """Transfer the working state to the objects from which the tree is drawn."""
+        if self.state is None:
+            return
+        for o, s in zip(own_objects(self.tree), self.state.objects):
+            for k in OBJ_FIELDS:
+                setattr(o, k, getattr(s, k))
+            if s.spec is not None:
+                o.spec = s.spec
+                if not o.flags & rsc.INDIRECT:
+                    o.raw_spec = s.spec
+            if s.text is not None:
+                o.text = s.text
+
+
 class Document:
     def __init__(self, path: str | Path):
         self.path = Path(path)
@@ -352,6 +432,7 @@ class Document:
                 self.names_error = str(e)
         self.images = self._collect(self.res)
         self.texts = self._collect_texts(self.res, data)
+        self.trees = self._collect_trees(self.res)
 
     # ------------------------------------------------------------------ Elements
 
@@ -416,6 +497,16 @@ class Document:
             out.append(el)
         return out
 
+    def _collect_trees(self, res: rsc.Resource) -> list[TreeElement]:
+        out = []
+        for t in res.trees:
+            el = TreeElement('menu' if dialogs.is_menu(t, self.names) else 'dialog', t.index, t,
+                             (self.names.trees.get(t.index) or '') if self.names else '', t.error)
+            if t.root is not None:
+                el.state = el.saved = read_tree(t)
+            out.append(el)
+        return out
+
     def _name(self, items: list[Item], res: rsc.Resource) -> str:
         if self.names is None:
             return ''
@@ -428,8 +519,8 @@ class Document:
         return ''
 
     @property
-    def elements(self) -> list[ImageElement | TextElement]:
-        return self.images + self.texts
+    def elements(self) -> list[ImageElement | TextElement | TreeElement]:
+        return self.images + self.texts + self.trees
 
     def of_kind(self, kind: str) -> list:
         return [e for e in self.elements if e.kind == kind]
@@ -496,6 +587,8 @@ class Document:
         texts = self._collect_texts(res, data)
         ok = ok and len(texts) == len(self.texts) and all(
             a.state == b.state and a.index == b.index for a, b in zip(texts, self.texts))
+        ok = ok and len(res.trees) == len(self.trees) and all(
+            e.state is None if t.root is None else read_tree(t) == e.state for t, e in zip(res.trees, self.trees))
         if not ok:
             raise writer.WriteError(tr('Gegenprobe fehlgeschlagen: Die neu erzeugte Datei enthält nicht den '
                                        'Arbeitsstand. Es wurde nichts geschrieben.'))
@@ -550,6 +643,8 @@ class Document:
         for old, new in zip(self.texts, self._collect_texts(res, data)):
             old.offset, old.source, old.objects, old.saved = new.offset, new.source, new.objects, old.state
             old.sync()
+        for el, tree in zip(self.trees, res.trees):
+            el.tree, el.saved = tree, el.state
         self.data, self.res = data, res
         self.path = Path(path or self.path)
         self.notify(None)

@@ -68,6 +68,23 @@ def check(path: str) -> str:
                 return f'Text: {e}'
         except Exception as e:
             return f'Text: {e!r}'
+    doc, count = Document(path), 0
+    for e in doc.trees:
+        for o in random.Random(3).sample(e.state.objects, min(3, len(e.state.objects))) if e.state else ():
+            ch = {'x': (o.x + 1) & 0xFFFF, 'state': o.state ^ 1}
+            if o.text is not None and count < 12:
+                count += 1
+                ch['text'] = o.text + b' mehr'
+            if o.spec is not None:
+                ch['spec'] = o.spec ^ 0x10
+            doc.edit(e, e.state.with_obj(o.obj, **ch))
+    try:
+        doc.verify(doc.build())
+    except WriteError as e:
+        if '64 KB' not in str(e):
+            return f'Objekte: {e}'
+    except Exception as e:
+        return f'Objekte: {e!r}'
     return ''
 
 

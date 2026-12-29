@@ -16,7 +16,8 @@ import theme
 from i18n import tr
 from pixels import CLEAR, Pix
 
-TOOLS = ('pencil', 'eraser', 'line', 'rect', 'frect', 'ellipse', 'fellipse', 'fill', 'pick', 'select')
+TOOLS = ('pencil', 'eraser', 'line', 'rect', 'frect', 'ellipse', 'fellipse', 'fill', 'gradient', 'radial', 'pick', 'select')
+GRADIENTS = ('gradient', 'radial')
 SHAPES = ('line', 'rect', 'frect', 'ellipse', 'fellipse')
 ZOOMS = (1, 2, 3, 4, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48)
 _ALPHA = bytes([0]) + bytes([255]) * 255
@@ -54,6 +55,7 @@ class Canvas(QWidget):
         self.zoom = 12
         self.aspect = 1
         self.grid = True
+        self.dither = True                           # gradients: mix in-between shades from pixels
         self.primary, self.secondary = 1, CLEAR
         self.marks: list[tuple[int, int]] = []       # hotspot
         self.sel: pixels.Rect | None = None
@@ -63,6 +65,8 @@ class Canvas(QWidget):
         self._last = (0, 0)
         self._before: Pix | None = None
         self._pen = 1
+        self._other = CLEAR                          # end color of a gradient
+        self._area: set[tuple[int, int]] = set()     # pixels a gradient covers
         self._drag: str | None = None                # 'draw' | 'mark' | 'move' | 'pan'
         self._origin = (0, 0)
         self._pan = QPointF()
@@ -181,6 +185,11 @@ class Canvas(QWidget):
                 for y in range(y0, y1 + 1):
                     if (y % 8 == 0) == strong:
                         p.drawLine(x0 * cx, y * cy, x1 * cx, y * cy)
+        if self._drag == 'draw' and self.tool in GRADIENTS:
+            a, b = (QPointF((x + 0.5) * cx, (y + 0.5) * cy) for x, y in (self._start, self._last))
+            for color, width in ((QColor('white'), 3), (QColor('black'), 1)):
+                p.setPen(QPen(color, width))
+                p.drawLine(a, b)
         for mx, my in self.marks:
             r = QRectF(mx * cx + 0.5, my * cy + 0.5, cx, cy)
             for color, width in ((QColor('white'), 4), (QColor('#e00000'), 2)):
@@ -300,7 +309,15 @@ class Canvas(QWidget):
                 if not right:
                     self._drag = 'mark'
             return
-        self.select(None)
+        if self.tool in GRADIENTS:
+            if not inside:
+                return
+            self.floating = self.under = None
+            self._area = (pixels.rectangle(self.sel[0], self.sel[1], self.sel[2] - 1, self.sel[3] - 1, True) if self.sel
+                          else pixels.flood(self.pix, x, y, self.mode))
+            self._other = self.primary if right else self.secondary
+        else:
+            self.select(None)
         self._before = self.pix
         self.pix = self.pix.copy()
         self._pen = CLEAR if self.tool == 'eraser' else pen
@@ -315,16 +332,20 @@ class Canvas(QWidget):
 
     def _draw_to(self, x: int, y: int, modifiers) -> None:
         sx, sy = self._start
-        if self.tool in SHAPES:
+        if self.tool in SHAPES + GRADIENTS:
             if modifiers & Qt.KeyboardModifier.ShiftModifier:      # square, circle, 45° line
                 dx, dy = x - sx, y - sy
                 n = max(abs(dx), abs(dy))
-                if self.tool == 'line' and min(abs(dx), abs(dy)) * 2 < n:
+                if self.tool in ('line', 'gradient') and min(abs(dx), abs(dy)) * 2 < n:
                     x, y = (x, sy) if abs(dx) > abs(dy) else (sx, y)
                 else:
                     x, y = sx + (n if dx >= 0 else -n), sy + (n if dy >= 0 else -n)
             self.pix = self._before.copy()
-            if self.tool == 'line':
+            if self.tool in GRADIENTS:
+                pixels.gradient(self.pix, self._area, self._start, (x, y), (self._pen, self._other), self.colors,
+                                self.tool == 'radial', self.dither, self.mode, self.aspect)
+                points = ()
+            elif self.tool == 'line':
                 points = pixels.line(sx, sy, x, y)
             elif self.tool in ('rect', 'frect'):
                 points = pixels.rectangle(sx, sy, x, y, self.tool == 'frect')
@@ -376,6 +397,7 @@ class Canvas(QWidget):
             self.setCursor(Qt.CursorShape.CrossCursor)
         elif drag == 'draw':
             self._finish()
+            self.update()
         elif drag == 'move' and self.sel[:2] != self._origin:
             self.commit()
 

@@ -12,15 +12,17 @@ and mouse cursors the way the AES of EmuTOS puts them on the screen.
 
 ![Alert editor with a live preview](docs/alert-en.png)
 
+![Dialog editor](docs/dialog-en.png)
+
 ## Status
 
 | Category | View | Edit |
 |---|---|---|
 | Icons, color icons, bitmaps, mouse cursors | yes | yes |
 | Strings, alerts, TEDINFOs | yes | yes |
-| Menus, dialogs | yes | planned |
+| Menus, dialogs | yes | position, size, flags, state, colors, texts |
 
-Elements cannot be added or deleted yet.
+Elements and objects cannot be added, deleted or rearranged yet.
 
 Supported: the Atari format (big-endian), PC GEM (little-endian), the large format with 32-bit offsets and the
 color icon extension. Name files (`.HRD`, `.DEF`, `.RSD`, `.DFN`, `.RSO`, `.RSM`) next to the RSC are read.
@@ -66,9 +68,21 @@ undo history stays. Changed nodes are marked with a dot ●. “Save” brings t
 | O, Shift+O | ellipse, filled | +, −, 0 | zoom, fit |
 | F | fill | Ctrl+mouse wheel | zoom |
 | I | color picker | middle mouse button | pan |
+| D, Shift+D | gradient, linear or radial | | |
 | S | selection | arrow keys | move the selection or the whole image |
 
 The left mouse button paints with the first color, the right one with the second (initially “transparent”).
+
+Gradients run from the first to the second color, from the point where the drag starts to where it ends. They fill
+the selection or, without one, the connected area under the starting point. In-between shades are taken from the
+palette and dithered; the button next to the selection tool turns this off.
+
+### Dialogs and menus
+
+A click selects an object, dragging moves it, the handles resize it. The arrow keys do the same (with Shift: size),
+Esc selects the parent. Positions snap to characters, half characters or pixels. The side panel holds type, text,
+position, flags, state, 3D kind and the look of boxes. A double click opens the image or TEDINFO of an object.
+Hints below point out objects that cannot be clicked or a dialog that cannot be left.
 
 ### Texts
 
@@ -78,8 +92,7 @@ character.
 - **Alerts:** icon, lines and buttons separately or as an alert string, with a preview as by `form_alert()` and
   hints about the limits of EmuTOS and Atari TOS.
 - **TEDINFOs:** text, template and validation below each other, plus font (including GDOS), alignment, border and
-  colors. `te_txtlen` and `te_tmplen` follow the texts. A double click on a text object in the object list of a
-  dialog opens its TEDINFO.
+  colors. `te_txtlen` and `te_tmplen` follow the texts.
 
 ## Saving
 
@@ -106,6 +119,7 @@ Qt runs without a window, and the editor's settings are left untouched.
 | `src/document.py` | opened file, elements with their state and undo history |
 | `src/writer.py` | writing changes into the RSC file |
 | `src/imageeditor.py`, `src/canvas.py`, `src/pixels.py` | pixel editor, canvas, pixel operations |
+| `src/objecteditor.py` | editor for dialogs and menus |
 | `src/texteditors.py` | editors for strings, alerts and TEDINFOs |
 | `src/views.py`, `src/theme.py` | overviews; icons, GEM font and drawing helpers |
 | `src/rsc.py` | parser for RSC and name files |

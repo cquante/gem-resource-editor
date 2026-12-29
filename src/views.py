@@ -6,13 +6,11 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QRect, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QPainter
-from PyQt6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QLabel, QListView, QListWidget,
-                             QListWidgetItem, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget,
-                             QTableWidget, QTableWidgetItem, QToolTip, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
-                             QWidget)
+from PyQt6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QLabel, QListView, QListWidget, QListWidgetItem,
+                             QPushButton, QSizePolicy, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem,
+                             QToolTip, QVBoxLayout, QWidget)
 
 import filemap
-import objinfo
 import render
 import rsc
 import theme
@@ -329,91 +327,15 @@ class RenderedView(QWidget):
             self.clicked.emit(self.r.hit(*at))
 
 
-class DetailView(QWidget):
-    """Single view for everything without an editor yet: drawing, object list, values."""
+class ErrorView(QWidget):
+    """Shown instead of an editor for elements that cannot be read."""
 
-    status = pyqtSignal(str)
-    opened = pyqtSignal(object)            # image block (Item) or object with a TEDINFO, for editing
-
-    def __init__(self, note: str):
+    def __init__(self, title: str, error: str):
         super().__init__()
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 16, 20, 12)
-        self.title = title_label('')
-        lay.addWidget(self.title)
-        self.note = QLabel(note)
-        self.note.setWordWrap(True)
-        lay.addWidget(self.note)
-        self.split = QSplitter(Qt.Orientation.Vertical)
-        self.view = RenderedView()
-        self.view.status.connect(self.status)
-        self.view.clicked.connect(self._select)
-        self.area = QScrollArea()
-        self.area.setWidget(self.view)
-        self.area.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.area.setFrameShape(QFrame.Shape.NoFrame)
-        self.outline = QTreeWidget()
-        self.outline.setHeaderLabels([tr('Objekt|Spalte'), tr('Inhalt'), tr('Position'), tr('Größe'), tr('Flags'),
-                                      tr('Status'), 'ob_spec'])
-        self.outline.setAlternatingRowColors(True)
-        self.outline.setFrameShape(QFrame.Shape.NoFrame)
-        self.outline.itemDoubleClicked.connect(self._open)
-        self.table = make_table([tr('Feld'), tr('Wert')])
-        for w in (self.area, self.outline, self.table):
-            self.split.addWidget(w)
-        self.split.setSizes([500, 300, 200])
-        self.split.setChildrenCollapsible(False)
-        self.area.setMinimumHeight(180)
-        lay.addWidget(self.split, 1)
-        self.nodes: dict[int, QTreeWidgetItem] = {}
-
-    def set_drawing(self, r: render.Rendered | None, zoom: int = 1, aspect: int = 1):
-        self.area.setVisible(r is not None)
-        if r is not None:
-            self.view.set(r, zoom, aspect)
-
-    def set_tree(self, tree: rsc.Tree | None, names: rsc.DefNames | None):
-        self.outline.setVisible(tree is not None)
-        self.outline.clear()
-        self.nodes.clear()
-        if tree is None or tree.root is None:
-            return
-        todo = [(tree.root, self.outline.invisibleRootItem())]
-        while todo:
-            o, parent = todo.pop()
-            name = names.objects.get((o.tree, o.obj), '') if names else ''
-            it = QTreeWidgetItem(parent, [f'{o.obj} · {objinfo.type_name(o)}' + (f' · {name}' if name else ''),
-                                          objinfo.content(o), objinfo.position(o), objinfo.size(o),
-                                          objinfo.flag_names(o.flags), objinfo.state_names(o.state), objinfo.details(o)])
-            it.setFont(1, theme.gem_font())
-            it.setData(0, KEY, o)
-            self.nodes[o.index] = it
-            todo += [(c, it) for c in reversed(o.children)]
-        self.outline.expandAll()
-        for c in range(6):
-            self.outline.resizeColumnToContents(c)
-
-    def set_values(self, rows: list[tuple[str, str, bool]]):
-        self.table.setVisible(bool(rows))
-        self.table.setRowCount(len(rows))
-        for r, (k, v, gem) in enumerate(rows):
-            self.table.setItem(r, 0, QTableWidgetItem(k))
-            it = QTableWidgetItem(v)
-            if gem:
-                it.setFont(theme.gem_font())
-            self.table.setItem(r, 1, it)
-        self.table.resizeColumnsToContents()
-        self.table.resizeRowsToContents()
-
-    def _select(self, index):
-        if index in self.nodes:
-            self.outline.setCurrentItem(self.nodes[index])
-
-    def _open(self, it: QTreeWidgetItem):
-        o = it.data(0, KEY)
-        if o is None:
-            return
-        if o.item is not None and o.item.kind != 'error':
-            self.opened.emit(o.item)
-        elif o.ted is not None:
-            self.opened.emit(o)
+        lay.addWidget(title_label(title))
+        text = QLabel(tr('Fehler: {text}', text=error))
+        text.setWordWrap(True)
+        lay.addWidget(text)
+        lay.addStretch(1)
