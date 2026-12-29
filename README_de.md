@@ -2,6 +2,8 @@
 
 [English](README.md) · **Deutsch**
 
+[![Tests](https://github.com/cquante/gem-resource-editor/actions/workflows/tests.yml/badge.svg)](https://github.com/cquante/gem-resource-editor/actions/workflows/tests.yml)
+
 Ein Editor für GEM-Resource-Dateien (`*.RSC`) von Atari ST, TT und Falcon. Er baut auf dem
 [GEM-RSC-Anzeiger](https://github.com/cquante/gem-resource-viewer) auf und zeichnet Dialoge, Menüs, Alerts, Icons
 und Mauszeiger so, wie das AES von EmuTOS sie auf den Bildschirm bringt.
