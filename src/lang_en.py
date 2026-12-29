@@ -791,4 +791,7 @@ EN = {
     'Objekte, die das Bild zeigen, mit anpassen ({n})': 'Adapt the objects showing the image ({n})',
     'Größe an das Bild anpassen': 'Adapt size to the image',
     '{n} Objekte angepasst; rückgängig machen lässt sich das im jeweiligen Dialog': '{n} objects adapted; this can be undone in the dialog concerned',
+    'Als PNG in einen Ordner exportieren …': 'Export as PNG to a folder …',
+    '{n} Bilder: zum Exportieren in einen Ordner ziehen': '{n} pictures: drag them to a folder to export',
+    '{n} Bilder exportiert': '{n} pictures exported',
 }

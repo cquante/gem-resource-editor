@@ -8,7 +8,7 @@ from PyQt6.QtCore import QRect, QRectF, QRegularExpression, QSize, Qt, pyqtSigna
 from PyQt6.QtGui import QColor, QFont, QPainter, QRegularExpressionValidator
 from PyQt6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListView,
                              QListWidget, QListWidgetItem, QPushButton, QSizePolicy, QSplitter, QStackedWidget,
-                             QStyledItemDelegate, QTableWidget, QTableWidgetItem, QToolTip, QVBoxLayout, QWidget)
+                             QStyledItemDelegate, QTableWidget, QTableWidgetItem, QToolTip, QTreeWidget, QVBoxLayout, QWidget)
 
 import filemap
 import header
@@ -210,20 +210,41 @@ class FileOverview(QWidget):
         self.bar.update()
 
 
+class ElementTree(QTreeWidget):
+    """The tree of the resource; its nodes can be dragged out of the window."""
+
+    dragged = pyqtSignal(list)                       # keys
+
+    def __init__(self):
+        super().__init__()
+        self.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
+
+    def startDrag(self, actions):
+        if self.currentItem() is not None:
+            self.dragged.emit([self.currentItem().data(0, KEY)])
+
+
 class TileView(QListWidget):
     """Elements of a category as tiles with a preview image."""
+
+    dragged = pyqtSignal(list)                       # keys
 
     def __init__(self):
         super().__init__()
         self.setViewMode(QListView.ViewMode.IconMode)
         self.setResizeMode(QListView.ResizeMode.Adjust)
         self.setMovement(QListView.Movement.Static)
+        self.setDragEnabled(True)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setAcceptDrops(False)                             # pictures are taken by the main window
         self.setSpacing(8)
         self.setWordWrap(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+
+    def startDrag(self, actions):
+        self.dragged.emit([it.data(KEY) for it in sorted(self.selectedItems(), key=self.row)])
 
     def fill(self, tiles: list[tuple[object, str, object]], box: QSize):
         """tiles: (key, text, function returning the image)."""

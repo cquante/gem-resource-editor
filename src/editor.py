@@ -28,26 +28,29 @@ import create
 import dialogs
 import header
 import i18n
+import imageexport
 import imageimport
 import objdraw
 import objinfo
 import rsc
 import theme
 import writer
-from document import Document, ImageElement, TextElement, TreeElement
+from canvas import pix_image
+from document import Document, Element, ImageElement, TextElement, TreeElement, level_colors
 from i18n import N_, tr
 from imageeditor import IMAGE_FILTER, ImageEditor
 from objecteditor import IMAGE_OBJECTS, ObjectEditor, grow_objects
 from palettes import PALETTES
 from texteditors import EDITORS, TextEditor
-from views import KEY, CategoryView, ErrorView, FileOverview, GoneView, NameDelegate
+from views import KEY, CategoryView, ElementTree, ErrorView, FileOverview, GoneView, NameDelegate
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.10'
+VERSION = '0.11'
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
               ('cursor', N_('Mauszeiger')))
 IMAGE_KINDS = ('icon', 'cicon', 'image', 'cursor')
+PICTURE_KINDS = (*IMAGE_KINDS, 'dialog', 'menu', 'alert')              # can be exported as pictures
 DOCKS = (('colors', N_('Farben')), ('levels', N_('Farbstufen')), ('preview', N_('Vorschau')),
          ('props', N_('Eigenschaften')))
 DOT = ' ●'                             # marks “changed, not yet in the file”
@@ -68,9 +71,11 @@ class MainWindow(QMainWindow):
         self._stale = False
         self._dragged = ''                          # what is being dragged over the window
         self._drop_item: QTreeWidgetItem | None = None
+        self._own: list[Element] = []               # elements being dragged out of this window
         self._fresh_layout = False                  # divide the docks sensibly when first shown
 
-        self.tree = QTreeWidget()
+        self.tree = ElementTree()
+        self.tree.dragged.connect(lambda keys: self.drag_out(self.tree, keys))
         self.tree.setHeaderHidden(True)
         self.tree.setFrameShape(QTreeWidget.Shape.NoFrame)
         self.tree.setIconSize(QSize(20, 20))
@@ -105,6 +110,7 @@ class MainWindow(QMainWindow):
         self.file_view.category.connect(lambda k: self.open_key(('category', k)))
         self.category_view = CategoryView()
         self.category_view.wanted.connect(lambda: self.create(self.where[1]))
+        self.category_view.tiles.dragged.connect(lambda keys: self.drag_out(self.category_view.tiles, keys))
         self.category_view.opened.connect(lambda k: self.open_key(k, keep=True))
         for w in (self.welcome, self.file_view, self.category_view):
             self.overview.addWidget(w)
@@ -407,6 +413,9 @@ class MainWindow(QMainWindow):
             m.addAction(self._new_text(key[1]), lambda: self.create(key[1]))
         if key[0] == 'category' and key[1] in IMAGE_KINDS:
             m.addAction(tr('Aus Bilddatei …'), lambda: self.import_images(key[1])).setEnabled(not self._why_no_import(key[1]))
+        if key[0] in PICTURE_KINDS or key[0] == 'category' and key[1] in PICTURE_KINDS:
+            m.addAction(tr('Als PNG in einen Ordner exportieren …'), lambda: self.export_pictures([key])).setEnabled(
+                any(not e.gone and e.state is not None for e in self._elements_at([key])))
         if el is not None and el.state is not None:
             m.addSeparator()
             m.addAction(tr('Rückgängig'), lambda: self.doc.undo(el)).setEnabled(bool(el.undo or el.gone))
@@ -791,9 +800,65 @@ class MainWindow(QMainWindow):
             ed.place_image(el, at)
             at = at[0], at[1] + state.h
 
+    def _place_own(self, ed: ObjectEditor, elements: list[ImageElement], at: tuple[int, int]):
+        """Images of this file dragged onto a dialog: objects showing them, no copies."""
+        for el in elements:
+            ed.place_image(el, at)
+            at = at[0], at[1] + el.state.h
+
     def _grow_objects(self, el: ImageElement, dw: int, dh: int):
         n = grow_objects(self.doc, el, dw, dh, self.screen_mode)
         self.statusBar().showMessage(tr('{n} Objekte angepasst; rückgängig machen lässt sich das im jeweiligen Dialog', n=n), 8000)
+
+    def _elements_at(self, keys: list[tuple]) -> list[Element]:
+        """The elements of the nodes; a category stands for all of its own."""
+        return [e for key in keys for e in (self.doc.of_kind(key[1]) if key[0] == 'category' else [self.element(key)]) if e is not None]
+
+    def pictures(self, elements: list[Element]) -> list[tuple[Element, str, QImage]]:
+        """(element, file name, picture); images with their most colorful level, the others as drawn on the screen."""
+        out = []
+        for e in elements:
+            if e.kind not in PICTURE_KINDS or e.state is None or e.gone:
+                continue
+            if isinstance(e, ImageElement):
+                i = e.state.best_level(8)
+                if not e.state.levels[i].editable:
+                    continue
+                img = pix_image(e.state.pix(i), level_colors(e.state, e.state.levels[i], self.pal))
+            else:
+                r = self.draw_alert(e) if e.kind == 'alert' else self.draw_tree(e)
+                if r is None:
+                    continue
+                img = theme.to_qimage(r)
+            out.append((e, imageexport.file_stem(self.doc.path.stem, e.title), img))
+        return out
+
+    def drag_out(self, source: QWidget, keys: list[tuple]):
+        """Offer elements or whole categories to other programs as PNG files."""
+        found = self.pictures(self._elements_at(keys))
+        if found:
+            self._own = [e for e, _, _ in found]
+            self.statusBar().showMessage(tr('{n} Bilder: zum Exportieren in einen Ordner ziehen', n=len(found)))
+            try:
+                imageexport.drag(source, [(name, img) for _, name, img in found])
+            except OSError as e:
+                QMessageBox.critical(self, tr(APP_NAME), tr('Speichern nicht möglich:\n{e}', e=e))
+            self._own = []
+            self._show_drop(None)
+            self.statusBar().clearMessage()
+        if source is self.tree:                                # pressing the mouse has moved the selection
+            self._select_node(self.where if self.tabs.currentIndex() == 0 else self._key_at(self.tabs.currentIndex()))
+
+    def export_pictures(self, keys: list[tuple]):
+        folder = QFileDialog.getExistingDirectory(self, tr('Als PNG exportieren'), str(self.doc.path.parent))
+        if not folder:
+            return
+        try:
+            done = imageexport.write_files([(name, img) for _, name, img in self.pictures(self._elements_at(keys))], Path(folder))
+        except OSError as e:
+            QMessageBox.critical(self, tr(APP_NAME), tr('Speichern nicht möglich:\n{e}', e=e))
+            return
+        self.statusBar().showMessage(tr('{n} Bilder exportiert', n=len(done)), 8000)
 
     def copy_element(self, el=None):
         el = el or self.current_element()
@@ -956,6 +1021,12 @@ class MainWindow(QMainWindow):
             return self.where[1]
         return None
 
+    def _refusal(self, target) -> str:
+        """Why nothing can be dropped on the target after all."""
+        if self._own and (all(e.kind == target for e in self._own) or self._own == [getattr(target, 'element', None)]):
+            return tr('{n} Bilder: zum Exportieren in einen Ordner ziehen', n=len(self._own))
+        return self._why_no_import(target) if isinstance(target, str) else ''
+
     def _show_drop(self, target):
         """Highlight the category a picture would go to."""
         if self._drop_item is not None and self._drop_item in self.nodes.values():
@@ -977,7 +1048,7 @@ class MainWindow(QMainWindow):
     def dragMoveEvent(self, event):
         if self._dragged == 'image':
             target = self._drop_target(event.position().toPoint())
-            why = self._why_no_import(target) if isinstance(target, str) else ''
+            why = self._refusal(target)
             self._show_drop(None if why else target)
             self.statusBar().showMessage(why or (
                 tr('Bilder auf Icons, Farb-Icons, Bitmaps, in einen Pixel-Editor oder auf einen Dialog ziehen') if target is None else
@@ -1001,8 +1072,9 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, lambda: self.load(name))
         else:
             target = self._drop_target(pos)
-            if target is None or isinstance(target, str) and self._why_no_import(target):
+            if target is None or self._refusal(target):
                 return
+            own = [e for e in self._own if e.kind in [k for k, _, _ in IMAGE_OBJECTS]]
             files = imageimport.image_files(mime)
             images = self._read_images(files) if files else [(tr('Bild'), QImage(mime.imageData()))]
             images = [e for e in images if not e[1].isNull()]
@@ -1011,7 +1083,8 @@ class MainWindow(QMainWindow):
             elif isinstance(target, ObjectEditor):
                 c = target.canvas
                 p = c.mapFrom(self, pos)
-                start = lambda: self.place_images(target, images, (p.x() // c.zoom, p.y() // (c.zoom * c.aspect)))
+                at = p.x() // c.zoom, p.y() // (c.zoom * c.aspect)
+                start = lambda: self._place_own(target, own, at) if own else self.place_images(target, images, at)
             else:
                 cx, cy = target.canvas.cell()
                 p = target.canvas.mapFrom(self, pos)

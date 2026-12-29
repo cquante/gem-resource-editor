@@ -107,6 +107,12 @@ Auf einen Dialog gezogen, wird das Bild je nach Wahl eine neue Bitmap, ein Icon 
 das es zeigt, und zwar in dem Kasten unter der Maus. Rückgängig im Dialog entfernt das Objekt; das Bild bleibt im Baum
 und lässt sich dort löschen.
 
+Umgekehrt geht es auch: Ein Bild aus dem Baum oder der Übersicht, in einen Ordner der Dateiverwaltung gezogen, wird dort
+als PNG-Datei gespeichert; eine ganze Kategorie exportiert alle ihre Bilder. In der Übersicht wählt Strg + Klick mehrere.
+Dialoge, Menüs und Alerts werden so exportiert, wie sie auf dem Bildschirm aussehen, Farb-Icons in der farbigsten Stufe.
+„Als PNG in einen Ordner exportieren …“ im Kontextmenü tut dasselbe ohne Ziehen. Ein Bild, das aus dem Baum auf einen
+Dialog gezogen wird, bekommt dort ein Objekt, ohne dass eine Kopie entsteht.
+
 Im Pixel-Editor wird das Bild ein verschiebbarer Ausschnitt oder ersetzt das ganze Bild, bei Farb-Icons auch in allen
 Farbstufen zugleich (eigene Bilder für „gewählt“ entfallen dabei). „Aus Bilddatei …“ im Kontextmenü einer Kategorie und
 „Bild importieren …“ im Editor tun dasselbe ohne Ziehen. Es geht jedes Format, das Qt lesen kann, etwa PNG, JPEG, GIF,
@@ -191,6 +197,7 @@ Qt läuft ohne Fenster, und die Einstellungen des Editors bleiben unberührt.
 | `src/writer.py` | Änderungen in die RSC-Datei schreiben |
 | `src/imageeditor.py`, `src/canvas.py`, `src/pixels.py` | Pixeleditor, Zeichenfläche, Rechenschritte |
 | `src/objecteditor.py` | Editor für Dialoge und Menüs |
+| `src/imageexport.py` | PNG-Dateien und Ziehen aus dem Fenster heraus |
 | `src/imageimport.py` | Umwandlung von Bildern aus anderen Programmen, Anpassungsdialog |
 | `src/create.py` | leere Dateien, neue und kopierte Elemente |
 | `src/objtree.py` | Aufbau der Objektbäume: Anlegen, Löschen, Umordnen, Menüs |

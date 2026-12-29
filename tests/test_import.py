@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Christian Quante
-"""Pictures from other programs: conversion, adjustment dialog, drag and drop."""
+"""Pictures from other programs: conversion, adjustment dialog, drag and drop in and out."""
 
 import unittest
 from dataclasses import replace
+from pathlib import Path
 
 import common
 from PyQt6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
@@ -15,6 +16,7 @@ app = QApplication.instance() or QApplication(['test'])
 
 import create  # noqa: E402
 import editor  # noqa: E402
+import imageexport  # noqa: E402
 import imageimport  # noqa: E402
 import objecteditor  # noqa: E402
 from document import Document  # noqa: E402
@@ -335,6 +337,104 @@ class DragAndDrop(unittest.TestCase):
         self.assertEqual(dialog._fitted(), dialog.state)
         dialog.select(1)                                                 # no image: nothing to adapt to
         self.assertEqual((dialog._extent(1), dialog._fitted()), (None, dialog.state))
+
+    def drag(self, source, during=lambda mime: None) -> list:
+        """Start a drag as the mouse would; returns the files offered."""
+        files, run = [], imageexport.QDrag.exec
+
+        def fake(d, *actions):
+            self.assertEqual(actions, (Qt.DropAction.CopyAction,))
+            files.extend(Path(u.toLocalFile()) for u in d.mimeData().urls())
+            during(d.mimeData())
+            return Qt.DropAction.CopyAction
+        imageexport.QDrag.exec = fake
+        try:
+            source.startDrag(Qt.DropAction.CopyAction)
+        finally:
+            imageexport.QDrag.exec = run
+        return files
+
+    def pull(self, key, during=lambda mime: None) -> list:
+        self.w.tree.setCurrentItem(self.w.nodes[key])
+        return self.drag(self.w.tree, during)
+
+    def test_drag_out(self):
+        self.w.open_key(('icon', 0), keep=True)
+        files = self.pull(('cicon', 0))
+        self.assertEqual([p.name for p in files], ['test_CICONBLK_0_FARBE.png'])
+        el = self.w.doc.of_kind('cicon')[0]
+        img = imageimport.read_image(str(files[0]))                      # comes back unchanged
+        i = el.state.best_level(8)
+        o = Options(el.state.w, el.state.h, 'orig')
+        pix = quantize(prepare(img, o)[0], o.w, o.h, common.PAL[:1 << el.state.levels[i].planes], True, o)
+        old = el.state.pix(i)
+        self.assertEqual(pix.data, bytearray(d if old.visible(n) else 0 for n, d in enumerate(old.data)))
+        self.assertEqual(self.w.tree.currentItem(), self.w.nodes['icon', 0])            # the open tab stays selected
+        for kind in ('image', 'icon', 'dialog', 'menu', 'alert'):
+            files = self.pull(('category', kind))
+            self.assertEqual(len(files), self.count(kind), kind)
+            self.assertTrue(all(not imageimport.read_image(str(p)).isNull() for p in files))
+        for key in (('file',), ('category', 'string'), ('string', 1), ('ted', 0), ('category', 'cursor')):
+            self.assertEqual(self.pull(key), [])
+        self.assertFalse(self.w.doc.modified)
+
+    def test_mouse_starts_the_drag(self):
+        view, got = self.w.tree.viewport(), []
+        run, imageexport.QDrag.exec = imageexport.QDrag.exec, lambda d, *a: got.append(d.mimeData().urls()) or Qt.DropAction.IgnoreAction
+        try:
+            at = self.w.tree.visualItemRect(self.w.nodes['icon', 0]).center()
+            QTest.mouseClick(view, Qt.MouseButton.LeftButton, pos=at)
+            self.assertEqual((got, self.w.tabs.count()), ([], 2))        # a click still opens
+            at = self.w.tree.visualItemRect(self.w.nodes['category', 'image']).center()
+            QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=at)
+            x = 0
+            while not got and x < 60:                                    # from then on the mouse belongs to the drag
+                x += 5
+                QTest.mouseMove(view, at + QPoint(x, 0))
+        finally:
+            imageexport.QDrag.exec = run
+        self.assertEqual([len(u) for u in got], [2])
+        self.assertEqual(self.w.tabs.count(), 2)
+        self.assertEqual(self.w.tree.currentItem(), self.w.nodes['icon', 0])
+
+    def test_drag_from_the_overview(self):
+        self.w.open_key(('category', 'image'))
+        tiles = self.w.category_view.tiles
+        self.assertEqual(tiles.count(), 2)
+        tiles.selectAll()
+        self.assertEqual(len(self.drag(tiles)), 2)
+
+    def test_drag_within_the_window(self):
+        self.w.open_key(('dialog', 0), keep=True)
+        app.processEvents()
+        ed, icons = self.w.tabs.currentWidget(), self.count('icon')
+        spot = ed.canvas.mapTo(self.w, QPoint(100, 100))
+        el = self.w.doc.of_kind('icon')[0]
+        self.pull(('icon', 0), lambda mime: self.assertTrue(self.drop(mime, spot)))
+        o = ed.state.get(ed.current)
+        self.assertIs(o.ref, el)                                         # the image itself, not a copy
+        self.assertEqual((self.count('icon'), self.dialogs), (icons, []))
+        self.pull(('icon', 0), lambda mime: self.assertFalse(self.drop(mime, self.at(('category', 'icon')))))
+        self.pull(('icon', 0), lambda mime: self.assertTrue(self.drop(mime, self.at(('category', 'image')))))
+        self.assertEqual((len(self.dialogs), self.w._own), (1, []))
+        self.w.open_key(('icon', 0), keep=True)
+        app.processEvents()
+        c = self.w.tabs.currentWidget().canvas
+        spot = c.mapTo(self.w, QPoint(20, 20))
+        self.pull(('icon', 0), lambda mime: self.assertFalse(self.drop(mime, spot)))      # onto itself
+        self.pull(('cicon', 0), lambda mime: self.assertTrue(self.drop(mime, spot)))
+        self.assertEqual(len(self.dialogs), 2)
+
+    def test_export_to_a_folder(self):
+        folder = common.write(b'').parent
+        ask = editor.QFileDialog.getExistingDirectory
+        editor.QFileDialog.getExistingDirectory = lambda *a: str(folder)
+        try:
+            self.w.export_pictures([('category', 'image')])
+            self.w.export_pictures([('category', 'image')])
+        finally:
+            editor.QFileDialog.getExistingDirectory = ask
+        self.assertEqual(len(list(folder.glob('*.png'))), 4)             # nothing is overwritten
 
     def test_picture_without_file(self):
         mime = QMimeData()

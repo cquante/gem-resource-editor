@@ -102,6 +102,12 @@ after the other, or all converted like the first one.
 Dropped onto a dialog, the picture becomes a new bitmap, icon or color icon, as chosen, and at once an object showing it,
 in the box under the mouse. Undo in the dialog removes the object; the image stays in the tree and can be deleted there.
 
+It works the other way round, too: drag an image from the tree or the overview to a folder in the file manager, and it is
+saved there as a PNG file; dragging a category exports all of its images. In the overview, Ctrl + click selects several.
+Dialogs, menus and alerts are exported as drawn on the screen. Color icons are exported in their most colorful depth.
+“Export as PNG to a folder …” in the context menu does the same without dragging. An image dragged from the tree onto a
+dialog gets an object there, without being copied.
+
 In the pixel editor the picture becomes a movable cutout, or replaces the whole image, for color icons also in all color
 depths at once (images of their own for “selected” are dropped then). “From picture file …” in the context menu of a
 category and “Import image …” in the editor do the same without dragging. Any format Qt can read will do, such as PNG,
@@ -186,6 +192,7 @@ Qt runs without a window, and the editor's settings are left untouched.
 | `src/writer.py` | writing changes into the RSC file |
 | `src/imageeditor.py`, `src/canvas.py`, `src/pixels.py` | pixel editor, canvas, pixel operations |
 | `src/objecteditor.py` | editor for dialogs and menus |
+| `src/imageexport.py` | PNG files and dragging out of the window |
 | `src/imageimport.py` | conversion of pictures from other programs, adjustment dialog |
 | `src/create.py` | empty files, new and copied elements |
 | `src/objtree.py` | structure of object trees: add, delete, move, menus |

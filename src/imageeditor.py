@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, Q
                              QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea,
                              QSizePolicy, QSpinBox, QToolBar, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
+import imageexport
 import imageimport
 import palettes
 import pixels
@@ -918,8 +919,7 @@ class ImageEditor(QWidget):
             c.paste(pix)
 
     def export_png(self):
-        safe = ''.join(c if c.isalnum() or c in '-_' else '_' for c in self.element.title)
-        start = str(self.doc.path.parent / f'{self.doc.path.stem}_{safe}.png')
+        start = str(self.doc.path.parent / f'{imageexport.file_stem(self.doc.path.stem, self.element.title)}.png')
         name, _ = QFileDialog.getSaveFileName(self, tr('Als PNG exportieren'), start, tr(PNG_FILTER))
         if name:
             path = Path(name) if Path(name).suffix else Path(name + '.png')
