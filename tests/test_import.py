@@ -19,7 +19,7 @@ import editor  # noqa: E402
 import imageexport  # noqa: E402
 import imageimport  # noqa: E402
 import objecteditor  # noqa: E402
-from document import Document  # noqa: E402
+from document import Document, level_colors  # noqa: E402
 from imageimport import ImportDialog, Options, prepare, quantize  # noqa: E402
 
 BW = [0xFFFFFF, 0]
@@ -341,6 +341,36 @@ class DragAndDrop(unittest.TestCase):
         r = c.rects[ed.objects()[box].index]
         self.drop(self.files((16, 16)), c.mapTo(self.w, QPoint(r[0] + 100, r[1] + 80)))
         self.assertEqual(ed.state.parent(ed.current), box)
+
+    def test_color_in_a_new_file(self):
+        self.w._show(Document('new.rsc', create.empty_file()))
+        red = lambda s: 0xFF0000 in {level_colors(s, lv, common.PAL)[v] for i, lv in enumerate(s.levels) if not lv.mono
+                                     for v in set(s.pix(i).data)}
+        for i, (kind, size) in enumerate({'icon': (32, 32), 'image': (90, 60)}.items()):
+            self.adjust = lambda dlg: self.assertFalse(dlg.note.isHidden()) or True
+            self.drop(self.files(size), self.at(('category', kind)))
+            self.assertEqual((self.count(kind), self.count('cicon')), (1, i))        # what was asked for, with a hint
+
+            def in_color(dlg):
+                dlg.how.setCurrentIndex(dlg.how.findData('cicon'))
+                dlg.how.activated.emit(0)
+                dlg.show_result()
+                self.assertTrue(dlg.note.isHidden() and dlg.depths.isEnabled() and dlg.mask.isEnabled())
+                return True
+            self.adjust = in_color
+            self.drop(self.files(size), self.at(('category', kind)))
+            self.assertTrue(red(self.w.doc.of_kind('cicon')[-1].state))
+        self.w.create('dialog')
+        ed = self.w.tabs.currentWidget()
+        self.adjust = lambda dlg: self.assertEqual(dlg.how.currentData(), 'cicon') or True
+        for size in ((32, 32), (120, 100)):
+            self.w.place_images(ed, [('x', picture(*size))], (4, 4))
+            s = ed.state.get(ed.current).ref.state
+            self.assertEqual((s.kind, s.w, s.h, red(s)), ('cicon', (size[0] + 15) // 16 * 16, size[1], True))
+        self.adjust = lambda dlg: self.assertEqual((dlg.how.currentData(), dlg.note.isHidden()), ('image', True)) or True
+        self.w.place_images(ed, [('x', ramp(120, 100))], (4, 4))         # no colors to lose
+        again = Document('again.rsc', self.w.doc.build())
+        self.assertEqual([e.state for e in again.of_kind('cicon')], [e.state for e in self.w.doc.of_kind('cicon')])
 
     def test_objects_follow_the_image(self):
         self.w.open_key(('dialog', 0))

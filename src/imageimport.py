@@ -84,6 +84,14 @@ def default_size(kind: str, img: QImage, room: tuple[int, int] = (640, 400)) -> 
     return (w + 15) // 16 * 16, h
 
 
+def colorful(img: QImage) -> bool:
+    """Would the picture lose its colors in a monochrome image? Shades of gray do not count."""
+    px = values(img.scaled(min(64, img.width()), min(64, img.height())))
+    seen = [c for c in px if c >> 24 >= 128]
+    colored = sum(max(rgb) - min(rgb) > 48 for c in seen for rgb in [(c >> 16 & 255, c >> 8 & 255, c & 255)])
+    return colored * 100 > len(seen)
+
+
 def default_options(img: QImage, w: int, h: int, how: str = 'new', colors: int = 2, masked: bool = False) -> Options:
     """colors: number of available colors; in small images with several of them dithering is mere noise.
     masked: the image has a mask; suggest one a pixel larger than the shape, if there is a shape."""
@@ -303,6 +311,10 @@ class ImportDialog(QDialog):
         self.tolerance = self._slider(form, tr('Toleranz'), 0, 60, options.tolerance)
         self.masked = masked
         self.mask = self._combo(form, tr('Maske'), MASKS if masked else (), options.mask)
+        self.colorful = colorful(img)
+        self.note = QLabel(tr('Icons und Bitmaps sind in GEM immer einfarbig. Farben behält das Bild nur als Farb-Icon.'))
+        self.note.setWordWrap(True)
+        lay.addWidget(self.note)
         self.rest = QCheckBox(tr('Für alle übrigen Bilder ebenso ({n})', n=rest))
         self.rest.setVisible(rest > 0)
         lay.addWidget(self.rest)
@@ -374,6 +386,7 @@ class ImportDialog(QDialog):
             s.setEnabled(not self.whole or o.how == 'float')
         self.tolerance.setEnabled(o.cutout)
         self.mask.setEnabled(o.how != 'image')
+        self.note.setVisible(self.colorful and o.how in ('icon', 'image'))
         self.depths.setEnabled(o.how in ('new', 'cicon'))
         results = self.make(o)
         for i, (text, img) in enumerate(results, 1):

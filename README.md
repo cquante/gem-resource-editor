@@ -115,8 +115,11 @@ a dialog shows the result and lets you choose size, fit, dithering, brightness a
 transparent, and pick the color depths of a color icon; “Cancel” changes nothing. Several pictures at once are shown one
 after the other, or all converted like the first one.
 
+Icons and bitmaps are always monochrome in GEM; only color icons have colors. For colored pictures the dialog says so and
+offers to create a color icon instead.
+
 Dropped onto a dialog, the picture becomes a new bitmap, icon or color icon, as chosen, and at once an object showing it,
-in the box under the mouse. Undo in the dialog removes the object; the image stays in the tree and can be deleted there.
+in the box under the mouse. For colored pictures, color icon is preselected. Undo in the dialog removes the object; the image stays in the tree and can be deleted there.
 
 It works the other way round, too: drag an image from the tree or the overview to a folder in the file manager, and it is
 saved there as a PNG file; dragging a category exports all of its images. In the overview, Ctrl + click selects several.

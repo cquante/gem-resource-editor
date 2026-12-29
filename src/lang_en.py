@@ -814,5 +814,6 @@ EN = {
     'In der Zwischenablage ist nichts, was sich hier einfügen lässt.': 'There is nothing on the clipboard that can be pasted here.',
     'Für ein Bild aus einem anderen Programm zuerst Icons, Farb-Icons oder Bitmaps wählen.': 'For a picture from another program, first choose icons, color icons or bitmaps.',
     'Zwischenablage': 'Clipboard',
+    'Icons und Bitmaps sind in GEM immer einfarbig. Farben behält das Bild nur als Farb-Icon.': 'Icons and bitmaps are always monochrome in GEM. The picture only keeps its colors as a color icon.',
     'Dafür muss genau ein Bild oder Text derselben Art in der Zwischenablage liegen.': 'This needs exactly one image or text of the same kind on the clipboard.',
 }

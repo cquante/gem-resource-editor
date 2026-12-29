@@ -119,8 +119,11 @@ eingefügt. Vorher zeigt ein Dialog das Ergebnis; Größe, Anpassung, Rasterung,
 der Hintergrund lässt sich durchsichtig machen, und für Farb-Icons sind die Farbstufen wählbar. „Abbrechen“ ändert
 nichts. Mehrere Bilder kommen nacheinander an die Reihe oder werden alle wie das erste umgewandelt.
 
+Icons und Bitmaps sind in GEM immer einfarbig; Farbe gibt es nur in Farb-Icons. Bei farbigen Bildern weist der Dialog
+darauf hin und bietet an, stattdessen ein Farb-Icon anzulegen.
+
 Auf einen Dialog gezogen, wird das Bild je nach Wahl eine neue Bitmap, ein Icon oder ein Farb-Icon und gleich ein Objekt,
-das es zeigt, und zwar in dem Kasten unter der Maus. Rückgängig im Dialog entfernt das Objekt; das Bild bleibt im Baum
+das es zeigt, und zwar in dem Kasten unter der Maus. Für farbige Bilder ist Farb-Icon voreingestellt. Rückgängig im Dialog entfernt das Objekt; das Bild bleibt im Baum
 und lässt sich dort löschen.
 
 Umgekehrt geht es auch: Ein Bild aus dem Baum oder der Übersicht, in einen Ordner der Dateiverwaltung gezogen, wird dort

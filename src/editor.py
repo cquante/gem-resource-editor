@@ -46,7 +46,7 @@ from texteditors import EDITORS, TextEditor
 from views import KEY, CategoryView, ElementTree, ErrorView, FileOverview, GoneView, NameDelegate
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.13'
+VERSION = '0.14'
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
               ('cursor', N_('Mauszeiger')))
@@ -780,9 +780,13 @@ class MainWindow(QMainWindow):
     def _adjusted(self, images: list[tuple[str, QImage]], kind: str, room: tuple[int, int] = (640, 400)):
         """Show the dialog for each picture; yields (kind, state) for a new element. kind '': to be chosen; room: see default_size."""
         options, last = None, kind
+        ways = [] if kind else [(k, text) for k, _, text in IMAGE_OBJECTS]
+        if kind in ('icon', 'image') and any(imageimport.colorful(img) for _, img in images):
+            ways = [(k, text) for k, text in create.KINDS if k in (kind, 'cicon')]           # these two know no colors
         for i, (name, img) in enumerate(images):
             def defaults(k: str, img=img) -> imageimport.Options:
-                return imageimport.default_options(img, *imageimport.default_size(k, img, room), how=k, colors=16 if k == 'cicon' else 2,
+                size = imageimport.default_size('image' if k == 'cicon' and not kind else k, img, room)       # in a dialog as large as it is
+                return imageimport.default_options(img, *size, how=k, colors=16 if k == 'cicon' else 2,
                                                    masked=k != 'image')
 
             if options is not None and options.rest:
@@ -793,7 +797,8 @@ class MainWindow(QMainWindow):
                     options = replace(options, fit='fit')
             else:
                 if not last:
-                    last = ('image' if max(img.width(), img.height()) > 64 else 'cicon' if self.doc.of_kind('cicon') else 'icon')
+                    last = ('cicon' if imageimport.colorful(img) else 'image' if max(img.width(), img.height()) > 64
+                            else 'cicon' if self.doc.of_kind('cicon') else 'icon')
                 before, options = options, defaults(last)
                 if before is not None:
                     options = replace(options, depths=before.depths)
@@ -802,9 +807,9 @@ class MainWindow(QMainWindow):
                 dlg = imageimport.ImportDialog(
                     self, img, options, lambda o, img=img: imageimport.previews(imageimport.new_state(o.how, img, o, self.pal), self.pal),
                     title, tr('Anlegen') if kind else tr('Einfügen|Anpassungsdialog'),
-                    (16, 16) if kind == 'cursor' else None, () if kind else [(k, text) for k, _, text in IMAGE_OBJECTS],
-                    kind in ('', 'cicon'), len(images) - i - 1, None if kind else defaults,
-                    kind != 'image')
+                    (16, 16) if kind == 'cursor' else None, ways,
+                    kind == 'cicon' or bool(ways), len(images) - i - 1, defaults if ways else None,
+                    kind != 'image' or bool(ways))
                 if not dlg.exec():
                     return
                 options = dlg.options()
