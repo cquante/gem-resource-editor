@@ -3,6 +3,7 @@
 import re
 import shutil
 import subprocess
+import sys
 import unittest
 
 import common
@@ -136,6 +137,55 @@ class Source(unittest.TestCase):
         self.assertEqual([h << 16 | v for h, v in zip(arrays[1][::2], arrays[1][1::2])], places)
         self.assertIn(f'+ {at["trees"]} + LONGINT(n) * 4', text)
         self.assertEqual(text.upper().count('BEGIN'), len(re.findall(r'\bEND\b', text.upper())) - 1)     # and that of the unit
+
+    def test_pascal_runs(self):
+        """The unit on this computer: like the program, but the halves of its longs are swapped for a little-endian processor."""
+        compiler = shutil.which('fpc')
+        if not compiler or sys.byteorder != 'little' or not sys.platform.startswith('linux'):
+            self.skipTest('no Free Pascal')
+        doc = common.document()
+        dialog = doc.of_kind('dialog')[0]
+        doc.edit(dialog, dialog.state.with_obj(1, x=0xFE03, w=80))      # two pixels to the left, and as wide as the screen
+        doc.save()
+        doc = Document(doc.path)
+        data, places, at = source.binary(source.collect(doc))
+        words = [data[i:i + 2].hex().upper() for i in range(0, len(data), 2)]
+        for p in places:
+            words[p // 2], words[p // 2 + 1] = words[p // 2 + 1], words[p // 2]
+        text = source.generate(doc, 'pascal', 'x', 'test')[0]
+        start, end = text.index('OF WORD = (') + 11, text.index(');', text.index('OF WORD = ('))
+        text = text[:start] + ',\n'.join('$' + w for w in words) + text[end:]
+        cells, folder = [], doc.path.parent
+        sign = lambda v: v - 256 if v > 128 else v
+        for e in doc.trees:
+            for o in e.state.objects:
+                size = lambda v, cell, wide: 640 + sign(v >> 8) if wide and v & 255 == 80 else (v & 255) * cell + sign(v >> 8)
+                cells += [size(o.x, 8, False), size(o.y, 16, False), size(o.w, 8, True), size(o.h, 16, False)]
+        counts = [len(e.state.objects) for e in doc.trees]
+        (folder / 'test.pas').write_text(text)
+        (folder / 'run.pas').write_text(f"""PROGRAM run;
+USES test;
+TYPE pw = ^words; words = ARRAY[0..9999] OF WORD;
+CONST counts: ARRAY[0..{len(counts) - 1}] OF LONGINT = ({', '.join(map(str, counts))});
+VAR t, i, k: LONGINT;
+BEGIN
+  test_init(8, 16, 640); test_init(8, 16, 640);
+  FOR t := 0 TO {len(counts) - 1} DO
+    FOR i := 0 TO counts[t] - 1 DO
+      FOR k := 8 TO 11 DO WRITELN(SMALLINT(pw(test_tree(t))^[i * 12 + k]));
+  FOR i := 0 TO 4 DO WRITE(pw(test_string(0))^[i], ' ');
+  WRITELN(pw(test_image(0))^[2])
+END.
+""")
+        string = next(e for e in doc.texts if e.kind != 'ted').state.text.ljust(10, b'\0')[:10]
+        last = [str(int.from_bytes(string[i:i + 2], 'big')) for i in range(0, 10, 2)]
+        image = doc._free_images()[0][1].items[0].variants[1].data
+        for mode in ('fpc', 'tp', 'objfpc', 'delphi'):
+            run = subprocess.run([compiler, '-M' + mode, '-B', 'run.pas'], cwd=folder, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stdout)
+            lines = subprocess.run([str(folder / 'run')], capture_output=True, text=True).stdout.splitlines()
+            self.assertEqual([int(v) for v in lines[:-1]], cells, mode)
+            self.assertEqual(lines[-1].split(), last + [str(image.w // 8)], mode)
 
     def test_renewed_when_saving(self):
         doc = common.document()

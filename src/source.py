@@ -317,7 +317,7 @@ def _pascal(p: Program, name: str, title: str) -> list[str]:
         '   then the functions return what rsrc_gaddr would: trees, free strings and free images (BITBLK) by number. *)',
         f'PROCEDURE {name}_init(wchar, hchar, width: INTEGER);',
         *(f'FUNCTION {name}_{t}(n: INTEGER): POINTER;' for t in ('tree', 'string', 'image')), '', 'IMPLEMENTATION', '',
-        '{$R-}', '', 'TYPE', '  rsc_pointer = ^LONGINT;', '  rsc_word = ^INTEGER;', '', 'CONST',
+        '{$R-}', '', 'TYPE', '  rsc_pointer = ^LONGINT;', '  rsc_word = ^WORD;', '', 'CONST',
         '  rsc_done: BOOLEAN = FALSE;', f'  rsc_data: ARRAY[0..{len(data) // 2 - 1}] OF WORD = (', *_rows([f'${v:04X}' for v in _words(data)], 12, '    '), '  );',
         '  (* where addresses go: offset DIV 65536, offset MOD 65536 *)',
         f'  rsc_places: ARRAY[0..{len(where) - 1}] OF WORD = (', *_rows([f'${v:04X}' for v in where], 12, '    '), '  );', '',
