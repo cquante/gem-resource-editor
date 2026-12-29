@@ -206,7 +206,7 @@ by the program (`G_USERDEF`) remain placeholders, the first menu appears as with
 
 F2 names the element selected in the tree, or the object selected in a dialog (side panel, “Name”). Images and TEDINFOs
 are named after the object showing them. Letters, digits and `_` are allowed; how long a name may be depends on the name
-file: 8 characters in DEF, RSD and DFN, 16 in HRD, more in RSO. New and changed names go into the existing name files
+file: 8 characters in DEF, RSD and DFN, 16 in HRD, 32 in RSO. New and changed names go into the existing name files
 when saving; if there is none (or only an RSM file), an HRD file is created.
 
 “File → Write constants” writes the numbers of everything that has a name, for
@@ -222,13 +222,23 @@ Files written by the editor and lying next to the resource are renewed with ever
 left alone. Names a language does not allow, or that it cannot tell apart (Pascal and GFA-Basic ignore upper and lower
 case), are reported and only appear as comments.
 
+### Comments
+
+Shift+F2 comments on the element selected in the tree, or on the object selected in a dialog, for example “only visible
+while a file is open”. The input fields are below the tree and always show the comments on the open element and the
+selected object. There is room for three lines of 250 characters each.
+
+Comments are kept in the RSO file, the format of ORCS; other name files have no room for them. If there is none, the
+editor creates it when saving. If the element or object has a name, its comment also appears in the files of constants:
+short ones in the line of the constant, longer ones above it, in plain ASCII.
+
 ### Find and replace
 
-Ctrl+F opens the search below the editors. It covers texts, templates and names of the whole resource, including unsaved
-ones; `T3`, `T3.O14` and `S5` jump to the tree, object or string with that number. Return and the arrow keys go from hit
+Ctrl+F opens the search below the editors. It covers texts, templates, names and comments of the whole resource,
+including unsaved ones; `T3`, `T3.O14` and `S5` jump to the tree, object or string with that number. Return and the arrow keys go from hit
 to hit, and the editor shows the object.
 
-All checked texts are replaced, names are left alone. Menus adjust to the new lengths, and underlined keys are kept.
+All checked texts are replaced, names and comments are left alone. Menus adjust to the new lengths, and underlined keys are kept.
 Whatever would destroy an alert or a template is left out and reported. “Take back replacement” undoes the last
 replacement in all elements at once.
 
@@ -315,6 +325,7 @@ Qt runs without a window, and the editor's settings are left untouched.
 | `src/header.py` | constants for C, Pascal, GFA-Basic and assembler |
 | `src/texteditors.py` | editors for strings, alerts and TEDINFOs |
 | `src/compare.py`, `src/compareview.py` | comparison of two resources |
+| `src/notepanel.py` | comments on elements and objects |
 | `src/search.py`, `src/searchpanel.py` | find and replace |
 | `src/translation.py`, `src/translationdialog.py` | table of texts for translations |
 | `src/views.py`, `src/theme.py` | overviews; icons, GEM font and drawing helpers |

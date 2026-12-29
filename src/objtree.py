@@ -42,6 +42,7 @@ class ObjState:
     children: tuple[int, ...] = ()
     ref: object = None                 # element shown: TEDINFO or image
     name: str = ''                     # from the name file
+    note: str = ''                     # comment, from the RSO file
     raw: int = field(default=0, compare=False)      # ob_spec as stored, for types without the fields above
     broken: tuple = field(default=(None, None), compare=False)          # read error, unreadable image
     src: Source = field(default_factory=Source, compare=False)
@@ -131,7 +132,7 @@ def extract(state: TreeState, obj: int, names: bool = False) -> list[ObjState]:
     order = state.subtree(obj)
     new = {old: i for i, old in enumerate(order)}
     return [replace(state.get(n), obj=new[n], children=tuple(new[c] for c in state.get(n).children),
-                    name=state.get(n).name if names else '', flags=state.get(n).flags & ~(rsc.INDIRECT | LASTOB), src=Source()) for n in order]
+                    name=state.get(n).name if names else '', note=state.get(n).note if names else '', flags=state.get(n).flags & ~(rsc.INDIRECT | LASTOB), src=Source()) for n in order]
 
 
 # --------------------------------------------------------------------------- Menus
@@ -204,9 +205,9 @@ class Menu:
     def add_title(self, obj: int, title: bytes, item: bytes) -> tuple[TreeState, Source]:
         """New menu behind the one `obj` belongs to."""
         last, box = (self.state.get(n[self._behind(obj)]) for n in (self.titles, self.boxes))
-        new = replace(last, w=len(title), text=title, name='', src=Source(), flags=last.flags & ~rsc.INDIRECT)
+        new = replace(last, w=len(title), text=title, name='', note='', src=Source(), flags=last.flags & ~rsc.INDIRECT)
         w = max(12, len(item) + 1)
-        new_box = replace(box, obj=0, w=w, h=1, name='', src=Source(), flags=box.flags & ~(rsc.INDIRECT | LASTOB), children=(1,))
+        new_box = replace(box, obj=0, w=w, h=1, name='', note='', src=Source(), flags=box.flags & ~(rsc.INDIRECT | LASTOB), children=(1,))
         return self.add_menu(obj, new, [new_box, ObjState(1, G_STRING, 0, 0, 0, 0, 0, w, 1, text=item)])
 
     def _behind(self, obj: int | None) -> int:

@@ -43,6 +43,7 @@ from compareview import ComparisonView
 from document import Document, Element, ImageElement, TextElement, TreeElement, level_colors
 from i18n import N_, tr
 from imageeditor import IMAGE_FILTER, ImageEditor
+from notepanel import NotePanel
 from objecteditor import IMAGE_OBJECTS, ObjectEditor, grow_objects
 from palettes import PALETTES
 from searchpanel import SearchPanel
@@ -51,7 +52,7 @@ from translationdialog import LanguagesDialog, TranslationDialog
 from views import KEY, CategoryView, ElementTree, ErrorView, FileOverview, GoneView, NameDelegate
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.24'
+VERSION = '0.25'
 TABLE_FILES = N_('Tabellen (*.csv *.CSV *.tsv *.txt);;Alle Dateien (*)')
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
@@ -104,6 +105,12 @@ class MainWindow(QMainWindow):
         self.tree_dock.setObjectName('tree')
         self.tree_dock.setWidget(self.tree)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.tree_dock)
+
+        self.notes = NotePanel()
+        self.notes_dock = QDockWidget(tr('Kommentar'))
+        self.notes_dock.setObjectName('notes')
+        self.notes_dock.setWidget(self.notes)
+        self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.notes_dock)
 
         self.search = SearchPanel()
         self.search.chosen.connect(self._open_hit)
@@ -160,9 +167,11 @@ class MainWindow(QMainWindow):
             self.restoreState(self.settings.value('windowState'))
         else:
             self.resizeDocks([self.tree_dock], [270], Qt.Orientation.Horizontal)
+            self.resizeDocks([self.tree_dock, self.notes_dock], [600, 170], Qt.Orientation.Vertical)
             self._fresh_layout = True
         self.statusBar()
         self._show_docks()
+        self._show_note()
         self._update_actions()
 
     def _setting(self, name: str, allowed, default: str) -> str:
@@ -228,6 +237,7 @@ class MainWindow(QMainWindow):
             self.new_menu.addAction(tr(text), lambda k=kind: self.create(k))
         self.a_search = act(m, 'edit-find', N_('Suchen und ersetzen …'), self.start_search, QKeySequence.StandardKey.Find)
         self.a_rename = act(m, '', N_('Umbenennen'), self.rename_current, 'F2')
+        self.a_note = act(m, '', N_('Kommentieren'), self.comment_current, 'Shift+F2')
         self.a_clip_copy = act(m, 'edit-copy', N_('Element kopieren'), self.copy_to_clipboard, 'Ctrl+Shift+C')
         self.a_clip_paste = act(m, 'edit-paste', N_('Element einfügen'), self.paste_clipboard, 'Ctrl+Shift+V')
         self.a_replace = act(m, '', N_('Durch Zwischenablage ersetzen'), self.replace_by_clipboard)
@@ -255,6 +265,7 @@ class MainWindow(QMainWindow):
         a.toggled.connect(self.set_threed)
         m.addSeparator()
         m.addAction(self.tree_dock.toggleViewAction())
+        m.addAction(self.notes_dock.toggleViewAction())
         m.addAction(self.search_dock.toggleViewAction())
         self.dock_actions = {}
         for key, title in DOCKS:
@@ -428,10 +439,12 @@ class MainWindow(QMainWindow):
         changed = {(e.kind, e.index) for e in self.doc.elements if e.modified}
         cats = {('category', k) for k, _ in changed}
         marked = changed | cats | ({('file',)} if changed else set())
+        notes = {(e.kind, e.index): e.note for e in self.doc.elements}
         for key, it in self.nodes.items():
             text = it.data(0, KEY + 1) + (DOT if key in marked else '')
             if it.text(0) != text:
                 it.setText(0, text)
+            it.setToolTip(0, notes.get(key, ''))
         for i in range(1, self.tabs.count()):
             key = self._key_at(i)
             self.tabs.setTabText(i, self.tab_title(key) + (DOT if key in changed else ''))
@@ -472,6 +485,7 @@ class MainWindow(QMainWindow):
                 el.modified and el.saved is not None)
             m.addSeparator()
             m.addAction(tr('Umbenennen'), lambda: self.rename_element(el)).setEnabled(not el.gone)
+            m.addAction(tr('Kommentieren'), lambda: self.comment_element(key)).setEnabled(el.nameable and not el.gone)
             m.addAction(tr('Duplizieren'), lambda: self.copy_element(el)).setEnabled(create.can_copy(el))
             if el.gone:
                 m.addAction(tr('Wiederherstellen'), lambda: self.doc.restore(el))
@@ -557,6 +571,7 @@ class MainWindow(QMainWindow):
             if isinstance(el, TreeElement):
                 ed = ObjectEditor(self.doc, el, lambda: (self.screen_mode, self.pal, self.threed))
                 ed.opened.connect(self._open_item)
+                ed.selected.connect(lambda: self._show_note() if ed is self.tabs.currentWidget() else None)
                 ed.pictures_wanted.connect(lambda: self.paste_pictures(ed))
             else:
                 ed = ImageEditor(self.doc, el, self.pal, self.screen_mode.aspect)
@@ -620,6 +635,7 @@ class MainWindow(QMainWindow):
         elif isinstance(w, ObjectEditor):
             w.reload()                                         # texts and images may have changed elsewhere
         self._show_docks()
+        self._show_note()
         self._update_actions()
         self._select_node(self.where if i == 0 else self._key_at(i))
 
@@ -733,6 +749,7 @@ class MainWindow(QMainWindow):
         if self.tabs.currentIndex() == 0:
             self.show_overview()
         self._mark()
+        self._show_note()
         self._update_actions()
 
     def _elements(self) -> list[tuple]:
@@ -1072,6 +1089,21 @@ class MainWindow(QMainWindow):
         self.tree.scrollToItem(it)
         self.tree.editItem(it, 0)
 
+    def _show_note(self):
+        self.notes.show_view(self.doc, self.tabs.currentWidget())
+
+    def comment_current(self):
+        """Shift+F2: the selected object in a dialog or menu, otherwise the element."""
+        self.notes_dock.show()
+        self.notes_dock.raise_()
+        self.notes.start(self.tree.hasFocus())
+
+    def comment_element(self, key: tuple):
+        self.open_key(key)
+        self.notes_dock.show()
+        self.notes_dock.raise_()
+        self.notes.start(True)
+
     def _rename(self, el, name: str):
         self.doc.rename(el, name)
         if name and self.doc.uses_of_name(name) > 1:
@@ -1251,6 +1283,7 @@ class MainWindow(QMainWindow):
         self.a_search.setEnabled(self.doc is not None)
         self.a_compare.setEnabled(self.doc is not None)
         self.a_rename.setEnabled(bool(el and not el.gone and el.state is not None))
+        self.a_note.setEnabled(bool(el and not el.gone and el.state is not None))
         self.a_copy.setEnabled(bool(el and create.can_copy(el)))
         self.a_clip_copy.setEnabled(self.doc is not None)
         self.a_clip_paste.setEnabled(self.doc is not None)

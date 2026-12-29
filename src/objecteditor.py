@@ -414,6 +414,7 @@ class ObjectEditor(QWidget):
     pinned = pyqtSignal()                 # first change: keep the tab
     status = pyqtSignal(str)
     opened = pyqtSignal(object)           # image or TEDINFO (element) to be edited
+    selected = pyqtSignal()               # another object is selected, or it has changed
     pictures_wanted = pyqtSignal()        # Ctrl+V, but the clipboard holds no objects
 
     def __init__(self, doc: Document, element: TreeElement, screen):
@@ -771,6 +772,7 @@ class ObjectEditor(QWidget):
                                         objinfo.state_names(o.state), objinfo.details(o))):
                 if it.text(col) != text:
                     it.setText(col, text)
+            it.setToolTip(0, self.state.get(n).note)
         if not getattr(self, '_sized', False):
             self._sized = True
             for c in range(6):
@@ -935,6 +937,7 @@ class ObjectEditor(QWidget):
         else:
             self.panel_title.setText(tr('Kein Objekt gewählt'))
         self._loading = False
+        self.selected.emit()
 
     def _fill_several(self, chosen: list[int]):
         """Flags, status and colors can be set for all selected objects at once."""

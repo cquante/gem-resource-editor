@@ -388,7 +388,7 @@ def take(doc: Document, theirs: Document, pair: Pair, ignore: frozenset[str] = f
         state = state.with_props(**keep) if keep else state
     else:
         state = x.state if 'text' in ignore else y.state
-    doc.edit(x, state, name=name)
+    doc.edit(x, state, name=name, note=x.note or y.note)
     return x
 
 
@@ -405,6 +405,7 @@ def _merged(doc: Document, pair: Pair, ignore: frozenset[str], taken: set[str], 
         taken = taken | {name} if name else taken
         changes: dict = {'name': name}
         if mine is not None:
+            changes['note'] = mine.note or their.note
             stored = lambda o: (o.type, o.text is None, o.spec is None, type(o.ref), getattr(o.ref, 'kind', ''))
             if stored(mine) == stored(new):                    # the same object for the writer and for name files
                 changes.update(src=mine.src, raw=mine.raw, flags=new.flags & ~rsc.INDIRECT | mine.flags & rsc.INDIRECT)

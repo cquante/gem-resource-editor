@@ -107,6 +107,6 @@ def copy(doc: Document, el) -> ImageElement | TextElement | TreeElement:
     """Copy as a new element; a tree gets TEDINFOs of its own and shares the images."""
     state = el.state
     if isinstance(state, TreeState):
-        state = fresh_tree(TreeState(tuple(replace(o, name='') for o in state.objects)),
+        state = fresh_tree(TreeState(tuple(replace(o, name='', note='') for o in state.objects)),
                            lambda o: doc.new_ted(o.ref.state) if getattr(o.ref, 'kind', '') == 'ted' else o.ref)
     return doc.add(el.kind, fitting(state))

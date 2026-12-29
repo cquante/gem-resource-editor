@@ -69,6 +69,10 @@ def atari_decode(raw: bytes) -> str:
 _ENCODE = {atari_chr(c): c for c in range(255, 0, -1)}
 
 
+def encodable(char: str) -> bool:
+    return char in _ENCODE
+
+
 def atari_encode(text: str) -> bytes:
     """Text to the Atari character set; ValueError names the first character missing there."""
     for ch in text:
@@ -284,6 +288,7 @@ class DefNames:
     images: dict[int, str] = field(default_factory=dict)      # free images
     tree_types: dict[int, int] = field(default_factory=dict)  # DEF_MENU, DEF_DIALOG …
     warnings: list[str] = field(default_factory=list)         # oddities found while reading
+    notes: dict[tuple[str, int, int], str] = field(default_factory=dict)       # comments (RSO only), keys as in namefiles.Names
 
 
 # --------------------------------------------------------------------------- Reading
@@ -885,13 +890,12 @@ def parse_rso(data: bytes) -> DefNames:
         pos += 1 + n
         return value
 
-    def skip_comments():
-        nonlocal pos
-        while True:
-            n = r.b(pos)
-            pos += 1 + n
-            if n == 0:
-                return
+    def comments(*key):
+        lines = []
+        while line := text():
+            lines.append(line)
+        if key and lines:
+            names.notes[key] = '\n'.join(lines)
 
     def word() -> int:
         nonlocal pos
@@ -900,18 +904,18 @@ def parse_rso(data: bytes) -> DefNames:
         return v
 
     try:
-        skip_comments()
+        comments()
         while (index := word()) != RSO_ENDMARK:
             kind = word()
             name = text()
-            skip_comments()
+            comments('tree' if kind <= DEF_DIALOG else 'string' if kind in (DEF_ALERT, DEF_STRING) else 'image', index, 0)
             if kind <= DEF_DIALOG:
                 if name:
                     names.trees[index] = name
                     names.tree_types[index] = kind
                 while (obj := word()) != RSO_ENDMARK:
                     oname = text()
-                    skip_comments()
+                    comments('object', index, obj)
                     if oname:
                         names.objects[(index, obj)] = oname
             elif kind in (DEF_ALERT, DEF_STRING):

@@ -217,6 +217,8 @@ class Element:
     gone: bool = False                 # to be deleted when saving; can be restored until then
     name: str = ''
     saved_name: str = ''
+    note: str = ''                     # comment, kept in the RSO file
+    saved_note: str = ''
     nameable: bool = True              # has an entry of its own in name files
 
     @property
@@ -226,7 +228,8 @@ class Element:
 
     @property
     def modified(self) -> bool:
-        return not self.new if self.gone else self.state != self.saved or (self.nameable and self.name != self.saved_name)
+        return not self.new if self.gone else self.state != self.saved or (
+            self.nameable and (self.name, self.note) != (self.saved_name, self.saved_note))
 
 
 @dataclass(eq=False)
@@ -390,7 +393,7 @@ def read_tree(tree: rsc.Tree, refs: dict[int, object], names: rsc.DefNames | Non
         o.obj, *(getattr(o, k) for k in OBJ_FIELDS), spec=o.spec if o.type in objinfo.BOX_TYPES else None,
         text=o.text if o.error is None else None, children=tuple(c.obj for c in o.children if c.obj in numbers),
         ref=refs.get(o.index), name=names.objects.get((tree.index, o.obj), '') if names else '',
-        raw=o.raw_spec, broken=broken(o), src=Source(o.obj)) for o in own))
+        note=names.notes.get(('object', tree.index, o.obj), '') if names else '', raw=o.raw_spec, broken=broken(o), src=Source(o.obj)) for o in own))
 
 
 def is_regular(tree: rsc.Tree, res: rsc.Resource) -> bool:
@@ -485,10 +488,25 @@ class Document:
                 self.names = rsc.parse_names(self.names_path)
             except (rsc.RscError, OSError) as e:
                 self.names_error = str(e)
+        if not self.untitled:
+            self._read_notes()
         self.images = self._collect(self.res)
         self.all_texts = self._collect_texts(self.res, data)
         self.trees = self._collect_trees(self.res)
+        for table, elements in (('tree', self.trees), ('string', self.all_texts)):
+            for e in elements:
+                if e.nameable:
+                    e.note = e.saved_note = self.names.notes.get((table, e.index, 0), '')
         self.relink()
+
+    def _read_notes(self) -> None:
+        """Comments are only in RSO files, even if the names come from another one."""
+        for p in namefiles.siblings(self.path):
+            if p.suffix.lower() == '.rso' and p != self.names_path:
+                try:
+                    self.names.notes = rsc.parse_rso(p.read_bytes()).notes
+                except (rsc.RscError, OSError) as e:
+                    self.names.warnings.append(f'{p.name}: {e}')
 
     # ------------------------------------------------------------------ Elements
 
@@ -515,6 +533,7 @@ class Document:
             numbers = [i for i, it in enumerate(free) if it in items]
             el.nameable = bool(numbers)
             el.name = el.saved_name = next((n for i in numbers if (n := self.names.images.get(i))), '')
+            el.note = el.saved_note = next((n for i in numbers if (n := self.names.notes.get(('image', i, 0)))), '')
             out.append(el)
             return el
 
@@ -631,25 +650,26 @@ class Document:
         for fn in list(self.listeners):
             fn(el)
 
-    def edit(self, el: Element, state, merge: object = None, name: str | None = None) -> None:
-        """New state or name. merge: the same key as last time combines both into one undo step."""
+    def edit(self, el: Element, state, merge: object = None, name: str | None = None, note: str | None = None) -> None:
+        """New state, name or comment. merge: the same key as last time combines both into one undo step."""
         name = el.name if name is None or not el.nameable else name
-        if state == el.state and name == el.name:
+        note = el.note if note is None or not el.nameable else note
+        if state == el.state and (name, note) == (el.name, el.note):
             return
         if merge is None or merge != el.merge_key or not el.undo:
-            el.undo.append((el.state, el.name))
+            el.undo.append((el.state, el.name, el.note))
             del el.undo[:-MAX_UNDO]
         el.redo.clear()
         el.merge_key = merge
-        self._set(el, state, name)
+        self._set(el, state, name, note)
 
     def rename(self, el: Element, name: str) -> None:
         self.edit(el, el.state, name=name)
 
-    def _set(self, el: Element, state, name: str) -> None:
+    def _set(self, el: Element, state, name: str, note: str) -> None:
         el.state = state
         if el.nameable:
-            el.name = name
+            el.name, el.note = name, note
         el.sync()
         if isinstance(el, TreeElement):
             self.relink()
@@ -659,13 +679,13 @@ class Document:
         if el.gone:
             self.restore(el)
         elif el.undo:
-            el.redo.append((el.state, el.name))
+            el.redo.append((el.state, el.name, el.note))
             el.merge_key = None
             self._set(el, *el.undo.pop())
 
     def redo(self, el: ImageElement) -> None:
         if el.redo:
-            el.undo.append((el.state, el.name))
+            el.undo.append((el.state, el.name, el.note))
             el.merge_key = None
             self._set(el, *el.redo.pop())
 
@@ -674,7 +694,7 @@ class Document:
         if el.gone:
             self.restore(el)
         if el.saved is not None:                               # what is new has nothing to go back to
-            self.edit(el, el.saved, name=el.saved_name)
+            self.edit(el, el.saved, name=el.saved_name, note=el.saved_note)
 
     def _append(self, el: Element) -> None:
         """Enter an element with the next free number."""
@@ -784,7 +804,7 @@ class Document:
                 continue
             for a, b in zip(el.state.objects, new.objects):
                 ok = ok and (b.ref is None if a.ref is None else now.get(id(a.ref)) is b.ref) and (
-                    replace(a, ref=None, name='') == replace(b, ref=None, name=''))
+                    replace(a, ref=None, name='', note='') == replace(b, ref=None, name='', note=''))
         if not ok:
             raise writer.WriteError(tr('Gegenprobe fehlgeschlagen: Die neu erzeugte Datei enthält nicht den '
                                        'Arbeitsstand. Es wurde nichts geschrieben.'))
@@ -832,27 +852,37 @@ class Document:
 
     def numbered_names(self) -> tuple[namefiles.Names, namefiles.Names]:
         """All names, and only the changed ones (empty: removed), with the numbers they have after saving."""
+        return self._numbered('name')
+
+    def numbered_notes(self) -> tuple[namefiles.Names, namefiles.Names]:
+        """The same for comments."""
+        return self._numbered('note')
+
+    def _numbered(self, what: str) -> tuple[namefiles.Names, namefiles.Names]:
         full: namefiles.Names = {}
         changed: namefiles.Names = {}
 
-        def note(key: tuple[str, int, int], name: str, before: str, kind: int):
-            if name:
-                full[key] = name, kind
-            if name != before:
-                changed[key] = name, kind
+        def add(key: tuple[str, int, int], text: str, before: str, kind: int):
+            if text:
+                full[key] = text, kind
+            if text != before:
+                changed[key] = text, kind
+
+        def note(key: tuple[str, int, int], el: Element, kind: int):
+            add(key, getattr(el, what), getattr(el, 'saved_' + what), kind)
 
         for i, el in enumerate(e for e in self.trees if not e.gone):
-            note(('tree', i, 0), el.name, el.saved_name, rsc.DEF_MENU if el.kind == 'menu' else rsc.DEF_DIALOG)
-            before = {o.obj: o.name for o in el.in_file}
+            note(('tree', i, 0), el, rsc.DEF_MENU if el.kind == 'menu' else rsc.DEF_DIALOG)
+            before = {o.obj: getattr(o, what) for o in el.in_file}
             for o in el.state.objects if el.state is not None else ():
-                note(('object', i, o.obj), o.name, before.get(o.src.obj, ''), 0)
+                add(('object', i, o.obj), getattr(o, what), before.get(o.src.obj, ''), 0)
         for i, el in enumerate(e for e in self.all_texts if e.kind != 'ted' and not e.gone):
-            note(('string', i, 0), el.name, el.saved_name, rsc.DEF_ALERT if el.kind == 'alert' else rsc.DEF_STRING)
+            note(('string', i, 0), el, rsc.DEF_ALERT if el.kind == 'alert' else rsc.DEF_STRING)
         done = set()
         for i, (_, el) in enumerate(self._free_images()):
             if el is not None and id(el) not in done:          # listed twice: the first entry carries the name
                 done.add(id(el))
-                note(('image', i, 0), el.name, el.saved_name, rsc.DEF_IMAGE)
+                note(('image', i, 0), el, rsc.DEF_IMAGE)
         return full, changed
 
     @property
@@ -878,7 +908,8 @@ class Document:
         """Constants for the file as it is after saving, and complaints about names. language: see header.LANGUAGES."""
         types = {(i, o.obj): o.type for i, el in enumerate(e for e in self.trees if not e.gone)
                  for o in (el.state.objects if el.state is not None else ())}
-        return header.generate(self.numbered_names()[0], types, title or self.path.name, language)
+        return header.generate(self.numbered_names()[0], types, title or self.path.name, language,
+                               {k: text for k, (text, _) in self.numbered_notes()[0].items()})
 
     def write_constants(self, path: str | Path, language: str, title: str | None = None) -> list[str]:
         """Returns complaints about names."""
@@ -924,9 +955,10 @@ class Document:
         fresh = self.verify(data)
         moves = self.moves()
         full, changed = self.numbered_names()
+        comments, new_comments = self.numbered_notes()
         elsewhere = target != self.path.resolve()
         found = [] if self.untitled else namefiles.siblings(self.path)
-        names = [(p, namefiles.patch(p, moves, changed)) for p in found] if moves or changed or elsewhere else []
+        names = [(p, namefiles.patch(p, moves, changed, new_comments)) for p in found] if moves or changed or new_comments or elsewhere else []
         backup = self._write(target, data)
         notes = []
         for p, content in names:
@@ -942,6 +974,8 @@ class Document:
         try:
             if full and (moves or changed) and not self.names_error and all(p.suffix.lower() == '.rsm' for p in found):
                 self._write(target.with_suffix('.HRD' if target.suffix.isupper() else '.hrd'), namefiles.new_hrd(full))
+            if comments and not any(p.suffix.lower() == '.rso' for p in found):
+                self._write(target.with_suffix('.RSO' if target.suffix.isupper() else '.rso'), namefiles.new_rso(full, comments))
             for old, language in header.find(target).items():
                 notes += self.write_constants(old, language, target.name)
         except (OSError, ValueError) as e:                     # the resource itself has been written
@@ -961,12 +995,12 @@ class Document:
         self.names = moves.apply(self.names)
         for e in self.images + self.all_texts:
             if e.gone or not getattr(e, 'live', True):         # undoing in a tree may bring them back as new ones
-                e.saved, e.offset, e.gone, e.saved_name = None, -1, False, ''
+                e.saved, e.offset, e.gone, e.saved_name, e.saved_note = None, -1, False, '', ''
                 if isinstance(e, ImageElement):
                     e.cicon_index, e.nameable = None, e.kind in ('image', 'cursor')
             elif e.state is not None:
                 new = fresh.now[id(e)]
-                e.offset, e.saved, e.saved_name = new.offset, e.state, e.name
+                e.offset, e.saved, e.saved_name, e.saved_note = new.offset, e.state, e.name, e.note
                 if isinstance(e, ImageElement):
                     e.items, e.cicon_index, e.nameable = new.items, new.cicon_index, new.nameable
                     e.sync()
@@ -990,7 +1024,7 @@ class Document:
         self.trees = [e for e in self.trees if not e.gone]
         for el, tree in zip(self.trees, fresh.res.trees):
             el.tree, el.index, el.saved, el.regular = tree, tree.index, el.state, is_regular(tree, fresh.res)
-            el.saved_name = el.name
+            el.saved_name, el.saved_note = el.name, el.note
             if el.state is not None:
                 for src in [o.src for o in el.in_file]:        # undo may bring deleted objects back as new ones
                     src.obj = None

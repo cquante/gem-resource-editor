@@ -2,11 +2,12 @@
 # Copyright (C) 2026 Christian Quante
 """
 Bringing name files up to date: numbers of what was renumbered, entries of what was deleted, and
-new or changed names. Everything else in the file stays as it is. The formats are described at the parsers in rsc.py.
+new or changed names and comments. Everything else in the file stays as it is. The formats are described at the parsers in rsc.py.
 """
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -15,7 +16,8 @@ from i18n import tr
 
 # (table, tree or number, object or 0) -> (name, kind as in DEF); table: 'tree', 'object', 'string', 'image'
 Names = dict[tuple[str, int, int], tuple[str, int]]
-LIMITS = {'.def': 8, '.rsd': 8, '.dfn': 8, '.hrd': 16, '.rso': 255}        # room for a name; .rsm cannot be written
+LIMITS = {'.def': 8, '.rsd': 8, '.dfn': 8, '.hrd': 16, '.rso': 32}        # room for a name; .rsm cannot be written
+NOTE_LINES, NOTE_ROOM = 3, 250                     # what ORCS takes as a comment
 SUFFIXES = ('.hrd', '.def', '.rsd', '.dfn', '.rso', '.rsm')
 
 
@@ -39,28 +41,35 @@ class Moves:
         return rsc.DefNames(move(names.trees, self.trees),
                             {n: v for k, v in names.objects.items() if (n := self.object(*k)) is not None},
                             move(names.strings, self.strings), move(names.images, self.images),
-                            move(names.tree_types, self.trees), names.warnings)
+                            move(names.tree_types, self.trees), names.warnings,
+                            {n: v for k, v in names.notes.items() if (n := self.place(*k)) is not None})
+
+    def place(self, table: str, index: int, obj: int) -> tuple[str, int, int] | None:
+        """The new key of an entry; None if its owner is gone."""
+        if table == 'object':
+            new = self.object(index, obj)
+            return new and (table, *new)
+        n = {'tree': self.trees, 'string': self.strings, 'image': self.images}[table].get(index, index)
+        return None if n is None else (table, n, obj)
 
 
 class Update:
-    """What happens to the entries of one file. `names`: changed names by new number, empty: removed."""
+    """What happens to the entries of one file. `names` and `notes`: changed names and comments by new number, empty: removed."""
 
-    def __init__(self, moves: Moves, names: Names, limit: int):
+    def __init__(self, moves: Moves, names: Names, limit: int, notes: Names | None = None):
         self.moves = moves
         self.names = {k: (n[:limit], kind) for k, (n, kind) in names.items()}
-        self.left = {k: v for k, v in self.names.items() if v[0]}              # not in the file so far
+        self.notes = {k: ('\n'.join(note_lines(n)), kind) for k, (n, kind) in (notes or {}).items()}
+        # not in the file so far; an entry may have a comment and no name
+        self.left = {k: ('', kind) for k, (n, kind) in self.notes.items() if n} | {k: v for k, v in self.names.items() if v[0]}
 
     def entry(self, table: str, index: int, obj: int = 0) -> tuple[int, int, str | None] | None:
         """New numbers and the new name (None: as before) of an entry; None if its owner is gone."""
-        if table == 'object':
-            key = self.moves.object(index, obj)
-        else:
-            new = {'tree': self.moves.trees, 'string': self.moves.strings, 'image': self.moves.images}[table].get(index, index)
-            key = None if new is None else (new, obj)
+        key = self.moves.place(table, index, obj)
         if key is None:
             return None
-        self.left.pop((table, *key), None)
-        return *key, self.names.get((table, *key), (None, 0))[0]
+        self.left.pop(key, None)
+        return *key[1:], self.names.get(key, (None, 0))[0]
 
     def apply(self, names: rsc.DefNames) -> rsc.DefNames:
         out = self.moves.apply(names)
@@ -75,7 +84,22 @@ class Update:
                     out.tree_types.setdefault(index, kind)
                 else:
                     out.tree_types.pop(index, None)
+        for key, (text, _) in self.notes.items():
+            out.notes.pop(key, None)
+            if text:
+                out.notes[key] = text
         return out
+
+
+def clean_note(text: str) -> str:
+    """What can be kept of a comment while it is being typed: at most 3 lines in characters of the Atari."""
+    fit = lambda c: c if c >= ' ' and rsc.encodable(c) else ' ' if c.isspace() else '?'
+    return '\n'.join(''.join(map(fit, line))[:NOTE_ROOM] for line in text.split('\n')[:NOTE_LINES])
+
+
+def note_lines(text: str) -> list[str]:
+    """The lines to be stored; an empty one would end the comment."""
+    return [line.rstrip() for line in text.split('\n') if line.strip()]
 
 
 def table_of(kind: int) -> str:
@@ -172,7 +196,8 @@ def _rso(data: bytes, up: Update) -> bytes:
     pos = 262 if r.w(8) == 1 else r.l(4)
     out = bytearray(data[:pos])
     word = lambda v: v.to_bytes(2, 'big')
-    text = lambda s: bytes([len(s)]) + s.encode('ascii')
+    text = lambda s: bytes([len(s)]) + rsc.atari_encode(s)
+    comment = lambda key: b''.join(map(text, note_lines(up.notes.get(key, ('', 0))[0]))) + b'\0'
 
     def lines(p: int) -> int:
         """Behind the comment lines at p, which end with an empty one."""
@@ -180,15 +205,15 @@ def _rso(data: bytes, up: Update) -> bytes:
             p += n + 1
         return p + 1
 
-    def entry(p: int, head: bytes, name: str | None) -> tuple[bytes, int]:
-        """The entry with its name at p, and the position behind it."""
+    def entry(p: int, head: bytes, name: str | None, key: tuple) -> tuple[bytes, int]:
+        """The entry with its name at p, and the position behind it. key: its new one."""
         behind = p + 1 + r.b(p)
         end = lines(behind)
-        return head + (data[p:behind] if name is None else text(name)) + data[behind:end], end
+        return head + (data[p:behind] if name is None else text(name)) + (comment(key) if key in up.notes else data[behind:end]), end
 
     def new_objects(tree: int) -> bytes:
         keys = sorted(k for k in up.left if k[0] == 'object' and k[1] == tree)
-        return b''.join(word(k[2]) + text(up.left.pop(k)[0]) + b'\0' for k in keys)
+        return b''.join(word(k[2]) + text(up.left.pop(k)[0]) + comment(k) for k in keys)
 
     start, pos = pos, lines(pos)
     out += data[start:pos]
@@ -197,20 +222,20 @@ def _rso(data: bytes, up: Update) -> bytes:
         if kind > rsc.DEF_IMAGE_ALT:
             break                                              # unknown from here on: keep as it is
         new = up.entry(table_of(kind), index)
-        raw, pos = entry(pos + 4, word(new[0] if new else 0) + word(kind), new[2] if new else None)
+        raw, pos = entry(pos + 4, word(new[0] if new else 0) + word(kind), new[2] if new else None, (table_of(kind), *new[:2]) if new else ())
         out += raw if new else b''
         if kind > rsc.DEF_DIALOG:
             continue
         while (obj := r.w(pos)) != rsc.RSO_ENDMARK:
             at = up.entry('object', index, obj)
-            raw, pos = entry(pos + 2, word(at[1] if at else 0), at[2] if at else None)
+            raw, pos = entry(pos + 2, word(at[1] if at else 0), at[2] if at else None, ('object', *at[:2]) if at else ())
             out += raw if at else b''
         if new:
             out += new_objects(new[0]) + data[pos:pos + 2]
         pos += 2
     for key in sorted(k for k in up.left if k[0] != 'object'):
         name, kind = up.left.pop(key)
-        out += word(key[1]) + word(kind) + text(name) + b'\0'
+        out += word(key[1]) + word(kind) + text(name) + comment(key)
         if key[0] == 'tree':
             out += new_objects(key[1]) + word(rsc.RSO_ENDMARK)
     for tree in sorted({k[1] for k in up.left}):               # objects of trees without an entry
@@ -219,15 +244,15 @@ def _rso(data: bytes, up: Update) -> bytes:
 
 
 def _content(names: rsc.DefNames) -> tuple:
-    return names.trees, names.objects, names.strings, names.images, names.tree_types
+    return names.trees, names.objects, names.strings, names.images, names.tree_types, names.notes
 
 
-def patch(path: Path, moves: Moves, names: Names | None = None) -> bytes | None:
+def patch(path: Path, moves: Moves, names: Names | None = None, notes: Names | None = None) -> bytes | None:
     """The contents of the name file brought up to date; None if this is not possible safely."""
     data, suffix = path.read_bytes(), path.suffix.lower()
     try:
         before = rsc.parse_names(path)
-        up = Update(moves, names or {}, LIMITS.get(suffix, 255))
+        up = Update(moves, names or {}, LIMITS.get(suffix, 255), notes if suffix == '.rso' else None)
         want = up.apply(before)
         if _content(want) == _content(before):
             return data
@@ -248,6 +273,39 @@ def patch(path: Path, moves: Moves, names: Names | None = None) -> bytes | None:
 def new_hrd(names: Names) -> bytes:
     """A name file with all names; HRD because it takes long names and is read first."""
     return _hrd(b'\0\1' + bytes(6) + bytes((rsc.HRD_EOF,)) + bytes(6), Update(Moves(), names, LIMITS['.hrd']))
+
+
+def new_rso(names: Names, notes: Names) -> bytes:
+    """
+    A file of ORCS with all names and comments; no other name file has room for comments. The header
+    says what ORCS itself puts there: names in upper case, starting with a letter, and to be written
+    by it are RSC, RSO and HRD. Its checksum leaves out the four words for menus.
+    """
+    word, long = (lambda v: v.to_bytes(2, 'big')), (lambda v: v.to_bytes(4, 'big'))
+    letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+
+    def rule(alpha: int, alnum: int, more: str, allowed: str) -> bytes:
+        """upper, lower, letters, letters and digits · 40 bytes added · 40 removed · set of 256 characters"""
+        bits = sum(1 << ord(c) for c in allowed)
+        return (word(1) + word(0) + word(alpha) + word(alnum) + more.encode().ljust(80, b'\0')
+                + b''.join(long(bits >> n & 0xFFFFFFFF) for n in range(0, 256, 32)))
+
+    now = long(int(time.time()))
+    size = 330
+    head = (long(rsc.RSO_MAGIC) + long(size) + word(10) + long(0) + long(0x100C0000) + word(LIMITS['.rso'])
+            + rule(1, 0, '', letters) + rule(0, 1, '_', letters + '0123456789_') + now + now + word(ord('@')))
+    menus = word(2) + word(1) + word(2) + word(0)
+    tail = long(0) * 2 + bytes(32) + word(0xFFFF) + word(0) * 2 + long(1)          # no checksum of the RSC, first edition
+    data = head + menus + tail + word(rso_checksum(head + tail))
+    # no comments on the file, no entries, no help texts
+    return _rso(data + b'\0' + word(rsc.RSO_ENDMARK) * 2, Update(Moves(), names, LIMITS['.rso'], notes))
+
+
+def rso_checksum(data: bytes) -> int:
+    c = 0
+    for i in range(0, len(data), 2):
+        c = ((c << 1 | c >> 15) & 0xFFFF) + int.from_bytes(data[i:i + 2], 'big') & 0xFFFF
+    return c
 
 
 def shortened(path: Path, names: Names) -> str:

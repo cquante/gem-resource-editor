@@ -11,6 +11,7 @@ whenever the resource is saved. Files from elsewhere are never touched on their 
 from __future__ import annotations
 
 import re
+import textwrap
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +22,7 @@ from i18n import N_, tr
 MARK = 'Created by GEM-RSC-Editor'
 NAME = r'[A-Za-z_][A-Za-z0-9_]*'
 UMLAUTS = str.maketrans({'ä': 'ae', 'ö': 'oe', 'ü': 'ue', 'ß': 'ss', 'Ä': 'AE', 'Ö': 'OE', 'Ü': 'UE'})
+BESIDE = 70                            # characters for the note in the line of a constant
 KINDS = {rsc.DEF_MENU: 'menu', rsc.DEF_DIALOG: 'form/dialog', rsc.DEF_ALERT: 'alert', rsc.DEF_STRING: 'free string',
          rsc.DEF_IMAGE: 'free image'}
 
@@ -77,6 +79,14 @@ def _plain(text: str) -> str:
     return re.sub(r'[^A-Za-z0-9_ .+-]', '?', text)
 
 
+def _remark(text: str) -> str:
+    """A comment of the user in ASCII, without anything that could end a comment or start another one."""
+    text = re.sub('([ÄÖÜ])(?=[a-zäöüß])', lambda m: m[1].translate(UMLAUTS).title(), text)        # Öffnen: Oeffnen
+    text = unicodedata.normalize('NFKD', text.translate(UMLAUTS)).translate(str.maketrans('{}\\*', '()/x'))
+    text = ''.join(c for c in text if not unicodedata.combining(c))
+    return re.sub(r'[^A-Za-z0-9_ .,:;+=<>"\'()\[\]/&%#!?-]', '?', text)
+
+
 def name_from(text: str, limit: int) -> str:
     """A name for constants made from any text, such as a file name; empty if nothing usable is left."""
     text = unicodedata.normalize('NFKD', unicodedata.normalize('NFC', text).translate(UMLAUTS))
@@ -84,9 +94,11 @@ def name_from(text: str, limit: int) -> str:
     return ('IMG_' + text if text[:1].isdigit() else text)[:limit].rstrip('_')
 
 
-def generate(names: dict, types: dict[tuple[int, int], int], title: str, language: str = 'c') -> tuple[str, list[str]]:
+def generate(names: dict, types: dict[tuple[int, int], int], title: str, language: str = 'c',
+             notes: dict[tuple[str, int, int], str] | None = None) -> tuple[str, list[str]]:
     """
-    names: see namefiles.Names; types: object type by tree and object. Returns the text and
+    names: see namefiles.Names; types: object type by tree and object; notes: comments by the same keys as
+    the names, short ones go into the line of the constant, others above it. Returns the text and
     complaints; what cannot be defined is left in the text as a comment.
     """
     lang = LANGUAGES[language]
@@ -123,6 +135,11 @@ def generate(names: dict, types: dict[tuple[int, int], int], title: str, languag
             if lang.before and not seen:
                 lines.append(lang.before)
             seen[key] = value
+            remarks = [_remark(r) for r in (notes or {}).get((table, index, obj), '').split('\n') if r.strip()]
+            if len(remarks) == 1 and len(note) + len(remarks[0]) <= BESIDE:
+                note += f': {remarks[0].strip()}'
+            else:
+                lines += [comment(part) for r in remarks for part in textwrap.wrap(r, 90)]
             lines.append(lang.define.format(name=key if lang.lower else name, value=value, note=note))
     if lang.end:
         lines.append(comment(lang.end))

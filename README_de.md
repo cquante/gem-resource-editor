@@ -213,7 +213,7 @@ Accessories, und Untermenüs öffnen sich nicht.
 
 F2 benennt das im Baum gewählte Element oder das in einem Dialog gewählte Objekt (rechts, „Name“). Bilder und TEDINFOs
 heißen wie das Objekt, das sie zeigt. Erlaubt sind Buchstaben, Ziffern und `_`; wie lang ein Name sein darf, hängt von der
-Namensdatei ab: 8 Zeichen in DEF, RSD und DFN, 16 in HRD, mehr in RSO. Neue und geänderte Namen kommen beim Speichern in
+Namensdatei ab: 8 Zeichen in DEF, RSD und DFN, 16 in HRD, 32 in RSO. Neue und geänderte Namen kommen beim Speichern in
 die vorhandenen Namensdateien; gibt es keine (oder nur eine RSM-Datei), entsteht eine HRD-Datei.
 
 „Datei → Konstanten schreiben“ schreibt die Nummern von allem, was einen Namen hat, für
@@ -229,13 +229,23 @@ Vom Editor geschriebene Dateien neben der Resource werden bei jedem Speichern er
 unberührt. Namen, die eine Sprache nicht erlaubt oder nicht unterscheiden kann (Pascal und GFA-Basic achten nicht auf
 Groß- und Kleinschreibung), meldet der Editor; sie stehen dann nur als Kommentar in der Datei.
 
+### Kommentare
+
+Umschalt+F2 kommentiert das im Baum gewählte Element oder das in einem Dialog gewählte Objekt, etwa „nur sichtbar, wenn
+eine Datei offen ist“. Die Felder dafür liegen unter dem Baum und zeigen immer die Kommentare zum geöffneten Element und
+zum gewählten Objekt. Möglich sind drei Zeilen mit je 250 Zeichen.
+
+Kommentare stehen in der RSO-Datei, dem Format von ORCS; andere Namensdateien haben keinen Platz dafür. Fehlt sie, legt
+der Editor sie beim Speichern an. Hat das Element oder Objekt einen Namen, erscheint der Kommentar auch in den
+Konstanten-Dateien: kurze in der Zeile der Konstanten, längere darüber, Umlaute dort als `ae`, `oe` und `ue`.
+
 ### Suchen und ersetzen
 
-Strg+F öffnet die Suche unter den Editoren. Sie durchsucht Texte, Schablonen und Namen der ganzen Resource, auch noch
-nicht gespeicherte; `T3`, `T3.O14` und `S5` springen zu Baum, Objekt oder String mit dieser Nummer. Eingabetaste und
+Strg+F öffnet die Suche unter den Editoren. Sie durchsucht Texte, Schablonen, Namen und Kommentare der ganzen Resource,
+auch noch nicht gespeicherte; `T3`, `T3.O14` und `S5` springen zu Baum, Objekt oder String mit dieser Nummer. Eingabetaste und
 Pfeiltasten gehen von Treffer zu Treffer, der Editor zeigt jeweils das Objekt.
 
-Ersetzt wird in allen angehakten Texten, Namen bleiben unberührt. Menüs passen sich den neuen Längen an, unterstrichene
+Ersetzt wird in allen angehakten Texten, Namen und Kommentare bleiben unberührt. Menüs passen sich den neuen Längen an, unterstrichene
 Tasten bleiben erhalten. Was einen Alert oder eine Schablone zerstören würde, wird ausgelassen und gemeldet.
 „Ersetzung zurücknehmen“ macht die letzte Ersetzung in allen Elementen auf einmal rückgängig.
 
@@ -322,6 +332,7 @@ Qt läuft ohne Fenster, und die Einstellungen des Editors bleiben unberührt.
 | `src/header.py` | Konstanten für C, Pascal, GFA-Basic und Assembler |
 | `src/texteditors.py` | Editoren für Strings, Alerts und TEDINFOs |
 | `src/compare.py`, `src/compareview.py` | Vergleich zweier Resourcen |
+| `src/notepanel.py` | Kommentare zu Elementen und Objekten |
 | `src/search.py`, `src/searchpanel.py` | Suchen und Ersetzen |
 | `src/translation.py`, `src/translationdialog.py` | Tabelle der Texte für Übersetzungen |
 | `src/views.py`, `src/theme.py` | Übersichten; Symbole, GEM-Schrift und Zeichenhilfen |

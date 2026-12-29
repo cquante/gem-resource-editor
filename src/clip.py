@@ -24,6 +24,7 @@ from PyQt6.QtCore import QMimeData
 
 import create
 import header
+import namefiles
 import rsc
 from document import Document, Element, ImageElement, ImageState, TextState, TreeElement, level_colors, read_state
 from i18n import tr
@@ -103,22 +104,22 @@ def bundle(state: TreeState, objs: list[int], places: list[tuple[int, int]], siz
     return out
 
 
-def _packed(kind: str, state, name: str = '') -> dict:
+def _packed(kind: str, state, name: str = '', note: str = '') -> dict:
     """An element in a resource of its own; writing many into a single one would take long."""
     small = Document('clip.rsc', create.empty_file(large=True))
     new = _transfer(small, kind, state, {})
     data = small.build()
     fresh = small.verify(data)
-    out = {'kind': kind, 'name': name, 'rsc': base64.b64encode(data).decode()}
+    out = {'kind': kind, 'name': name, 'note': note, 'rsc': base64.b64encode(data).decode()}
     if isinstance(state, TreeState):
-        return {**out, 'at': ['tree', 0], 'objects': [o.name for o in state.objects]}
+        return {**out, 'at': ['tree', 0], 'objects': [o.name for o in state.objects], 'notes': [o.note for o in state.objects]}
     read = fresh.now[id(new)]
     return {**out, 'at': [read.kind if isinstance(state, ImageState) else 'string', read.index]}
 
 
 def encode(elements: list[Element], pixels: Pixels | None = None, objects: TreeState | None = None) -> bytes:
     """objects: see bundle(). Raises writer.WriteError if something does not fit into a resource."""
-    out: dict = {'version': VERSION, 'elements': [_packed(e.kind, e.state, e.name or getattr(e, 'object_name', '') or getattr(e, 'hint', '')) for e in elements]}
+    out: dict = {'version': VERSION, 'elements': [_packed(e.kind, e.state, e.name or getattr(e, 'object_name', '') or getattr(e, 'hint', ''), e.note) for e in elements]}
     if objects is not None:
         out['objects'] = _packed('dialog', objects)
     if pixels is not None:
@@ -159,6 +160,10 @@ def _name(v) -> str:
     return v if isinstance(v, str) and re.fullmatch(header.NAME, v) else ''
 
 
+def _note(v) -> str:
+    return namefiles.clean_note(v) if isinstance(v, str) else ''
+
+
 def _decode(d: dict) -> Clip | None:
     if d['version'] != VERSION:
         return None
@@ -185,6 +190,10 @@ def _entry(e: dict) -> Entry:
         raise ValueError(kind)
     if isinstance(el, ImageElement) and el.kind != kind:                        # only the kind was guessed wrong
         el.state = read_state(el.items[0], kind)
+    el.note = _note(e.get('note'))
+    if isinstance(el.state, TreeState):
+        notes = list(e.get('notes', ())) + [''] * len(el.state.objects)
+        el.state = TreeState(tuple(replace(o, note=_note(n)) for o, n in zip(el.state.objects, notes)))
     return Entry(el, kind, _name(e['name']), [_name(n) for n in e.get('objects', ())])
 
 
@@ -271,6 +280,8 @@ def paste(doc: Document, clip: Clip, own=lambda o: None) -> list[Element]:
     for e in clip.entries:
         name, state = _named(doc, e)
         out.append(_transfer(doc, e.kind, state, images, name, own))
+        if out[-1].nameable:
+            out[-1].note = e.el.note
     if out:
         doc.notify(out[-1])
     return out

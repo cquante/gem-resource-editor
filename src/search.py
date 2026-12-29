@@ -21,7 +21,7 @@ from texteditors import split_alert
 from translation import with_text
 from writer import TEXT_SIZE
 
-FIELDS = {'text': N_('Text'), 'template': N_('Schablone'), 'name': N_('Name'), 'number': N_('Nummer')}
+FIELDS = {'text': N_('Text'), 'template': N_('Schablone'), 'name': N_('Name'), 'note': N_('Kommentar'), 'number': N_('Nummer')}
 MAX_HITS = 2000
 _PLACE = re.compile(r'([TS])(\d+)(?:\.O(\d+))?(?:\.M)?', re.I)
 
@@ -87,9 +87,13 @@ def find(doc: Document, query: Query) -> list[Hit]:
             continue
         if query.names and e.name:
             note(e, None, 'name', e.name)
+        if query.names and e.note:
+            note(e, None, 'note', e.note.replace('\n', ' '))
         for o in e.state.objects if e.state is not None else ():
             if query.names and o.name:
                 note(e, o.obj, 'name', o.name)
+            if query.names and o.note:
+                note(e, o.obj, 'note', o.note.replace('\n', ' '))
             if o.text is not None:
                 note(e, o.obj, 'text', rsc.to_edit(_plain(o)), e)
             elif isinstance(o.ref, TextElement) and o.ref.state is not None:
@@ -103,6 +107,8 @@ def find(doc: Document, query: Query) -> list[Hit]:
             continue
         if query.names and e.nameable and e.name:
             note(e, None, 'name', e.name)
+        if query.names and e.note:
+            note(e, None, 'note', e.note.replace('\n', ' '))
         note(e, None, 'text', rsc.to_edit(e.state.text), e)
         if e.kind == 'ted':
             note(e, None, 'template', rsc.to_edit(e.state.template), e)
@@ -111,6 +117,8 @@ def find(doc: Document, query: Query) -> list[Hit]:
             continue
         if query.names and e.nameable and e.name:
             note(e, None, 'name', e.name)
+        if query.names and e.note:
+            note(e, None, 'note', e.note.replace('\n', ' '))
         if e.kind in ('icon', 'cicon'):
             note(e, None, 'text', rsc.to_edit(e.state.props['text']), e)
     return out[:MAX_HITS + 1]
