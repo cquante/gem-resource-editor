@@ -683,8 +683,8 @@ class Document:
         el.index = max((e.index for e in els if e.kind in groups.get(el.kind, (el.kind,))), default=-1) + 1
         els.append(el)
 
-    def add(self, kind: str, state) -> Element:
-        """A new element; it is appended to the file when saving."""
+    def add(self, kind: str, state, name: str = '', quiet: bool = False) -> Element:
+        """A new element; it is appended to the file when saving. quiet: the caller calls notify() after the last one."""
         if isinstance(state, TreeState):
             tree = rsc.Tree(-1)
             el = TreeElement(kind, -1, tree, True, state=state)
@@ -698,9 +698,12 @@ class Document:
         else:
             el = TextElement(kind, -1, -1, state=state)
             self._append(el)
+        if el.nameable:
+            el.name = name
         el.sync()
         self.relink()
-        self.notify(el)
+        if not quiet:
+            self.notify(el)
         return el
 
     def shown_by(self, el: Element) -> list[tuple[TreeElement, list[int]]]:

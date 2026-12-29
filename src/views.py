@@ -289,6 +289,12 @@ class CategoryView(QWidget):
         self.tiles.itemActivated.connect(lambda it: self.opened.emit(it.data(KEY)))
         self.table.cellActivated.connect(lambda r, c: self.opened.emit(self.table.item(r, 0).data(KEY)))
 
+    def selected(self) -> list:
+        """Keys of the selected elements in their order."""
+        if self.stack.currentWidget() is self.tiles:
+            return [it.data(KEY) for it in sorted(self.tiles.selectedItems(), key=self.tiles.row)]
+        return [self.table.item(i.row(), 0).data(KEY) for i in sorted(self.table.selectionModel().selectedRows(), key=lambda i: i.row())]
+
     def show_tiles(self, title: str, tiles, box: QSize):
         self.title.setText(title)
         self.hint.setText(tr('Doppelklick öffnet ein Element.') if tiles else tr('Diese Kategorie ist leer.'))

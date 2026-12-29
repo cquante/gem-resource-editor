@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, Q
                              QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea,
                              QSizePolicy, QSpinBox, QToolBar, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
+import clip
 import imageexport
 import imageimport
 import palettes
@@ -27,6 +28,7 @@ import pixels
 import render
 import rsc
 import theme
+import writer
 from canvas import GRADIENTS, Canvas, pen_text, pix_image
 from document import Document, ImageElement, ImageState, level_colors
 from i18n import N_, tr
@@ -838,7 +840,16 @@ class ImageEditor(QWidget):
         return out
 
     def copy(self):
-        QApplication.clipboard().setImage(self.to_image(self.canvas.selected_pix()))
+        """The selection, or without one the whole element with all its properties."""
+        pix = self.canvas.selected_pix()
+        cutout = clip.Pixels(pix, list(self.canvas.colors))
+        whole = self.canvas.sel is None and not clip.why_not(self.element)
+        try:
+            mime = clip.mime([self.element] if whole else [], cutout, self.to_image(pix))
+        except writer.WriteError:                              # the pixels at least
+            mime = clip.mime([], cutout, self.to_image(pix))
+        QApplication.clipboard().setMimeData(mime)
+        self.status.emit(tr('In die Zwischenablage kopiert ({w}×{h} Pixel)', w=pix.w, h=pix.h))
 
     def cut(self):
         if self.canvas.sel is not None:
@@ -846,6 +857,11 @@ class ImageEditor(QWidget):
             self.canvas.delete_selection()
 
     def paste(self):
+        found, lv = clip.from_mime(QApplication.clipboard().mimeData()), self.state.levels[self.level]
+        cutout = found.cutout(lv.planes, lv.mono, self.pal) if found else None
+        if cutout is not None:
+            self._place(cutout.fitted(self.canvas.colors, self.canvas.pix.mask is not None))
+            return
         img = QApplication.clipboard().image()
         if img.isNull():
             self.status.emit(tr('In der Zwischenablage ist kein Bild'))
@@ -853,8 +869,11 @@ class ImageEditor(QWidget):
         self.place_image(img)
 
     def place_image(self, img: QImage):
+        self._place(self.from_image(img))
+
+    def _place(self, pix: Pix):
         self.tool_actions['select'].setChecked(True)
-        self.canvas.paste(self.from_image(img))
+        self.canvas.paste(pix)
 
     def import_image(self):
         name, _ = QFileDialog.getOpenFileName(self, tr('Bild importieren'), str(self.doc.path.parent), tr(IMAGE_FILTER))

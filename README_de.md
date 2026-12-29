@@ -95,6 +95,22 @@ werden gerastert; der Knopf neben dem Auswahlwerkzeug schaltet das ab.
 schrumpft. „Größe an das Bild anpassen“ im Kontextmenü eines Dialogs gibt den gewählten Objekten genau die Größe ihres
 Bildes.
 
+### Kopieren und Einfügen
+
+Strg+C im Baum oder in der Übersicht kopiert Elemente mit allen Eigenschaften, Strg+V fügt sie als neue Elemente ein, auch
+in einem anderen Fenster des Editors: alle Farbstufen, Masken, eigene Bilder für „gewählt“, Text, Zeichen, Farben und
+Positionen. In der Übersicht lassen sich mehrere Elemente auswählen, eine Kategorie im Baum steht für alle ihre Elemente.
+Dialoge und Menüs bringen ihre TEDINFOs und Bilder mit; Bilder, die es in der Zieldatei genau so schon gibt, werden dort
+mitbenutzt. Namen kommen mit, wenn sie in der Zieldatei noch frei sind.
+
+„Durch Zwischenablage ersetzen“ gibt einem vorhandenen Bild, String oder Alert den kopierten Inhalt. Nummer und Name
+bleiben, ebenso die Objekte, die das Bild zeigen.
+
+Umschalt+Strg+C und Umschalt+Strg+V tun dasselbe von überall her, auch bei geöffnetem Reiter. Im Pixel-Editor kopiert
+Strg+C die Auswahl oder ohne Auswahl das ganze Element; Strg+V fügt dort Bildpunkte ein, bei gleicher Farbanzahl mit
+unveränderten Farbnummern. Andere Programme bekommen ein Bild oder Text. Umgekehrt führt ein Bild aus einem anderen
+Programm, bei gewählter Bildkategorie eingefügt, in denselben Dialog wie beim Ziehen.
+
 ### Bilder aus anderen Programmen
 
 Ein Bild aus der Dateiverwaltung oder dem Webbrowser, auf „Icons“, „Farb-Icons“ oder „Bitmaps“ im Baum oder in die
@@ -203,6 +219,7 @@ Qt läuft ohne Fenster, und die Einstellungen des Editors bleiben unberührt.
 | `src/objecteditor.py` | Editor für Dialoge und Menüs |
 | `src/imageexport.py` | PNG-Dateien und Ziehen aus dem Fenster heraus |
 | `src/imageimport.py` | Umwandlung von Bildern aus anderen Programmen, Anpassungsdialog |
+| `src/clip.py` | Elemente in der Zwischenablage |
 | `src/create.py` | leere Dateien, neue und kopierte Elemente |
 | `src/objtree.py` | Aufbau der Objektbäume: Anlegen, Löschen, Umordnen, Menüs |
 | `src/namefiles.py` | hält Namensdateien aktuell |

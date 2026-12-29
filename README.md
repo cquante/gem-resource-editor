@@ -91,6 +91,22 @@ palette and dithered; the button next to the selection tool turns this off.
 “Resize …” adapts the objects showing the image on request, by as many pixels as the image grows or shrinks. “Adapt size to
 the image” in the context menu of a dialog gives the selected objects exactly the size of their image.
 
+### Copy and paste
+
+Ctrl+C in the tree or the overview copies elements with all their properties, Ctrl+V pastes them as new elements, also in
+another window of the editor: all color depths, masks, images of their own for “selected”, text, character, colors and
+positions. Several elements can be selected in the overview; a category in the tree stands for all of its elements.
+Dialogs and menus bring their TEDINFOs and images along; images the target file already has exactly like that are shared.
+Names come along if they are not taken in the target file.
+
+“Replace by clipboard” gives an existing image, string or alert the copied contents. Its number and name stay, and so do the
+objects showing the image.
+
+Shift+Ctrl+C and Shift+Ctrl+V do the same from anywhere, also with a tab open. In the pixel editor Ctrl+C copies the
+selection, or without one the whole element; Ctrl+V inserts pixels there, with unchanged color numbers if the number of
+colors is the same. Other programs get a picture or text. The other way round, a picture from another program, pasted with an
+image category chosen, leads to the same dialog as dragging.
+
 ### Pictures from other programs
 
 Drag a picture from the file manager or a web browser onto “Icons”, “Color icons” or “Bitmaps” in the tree, or into the
@@ -198,6 +214,7 @@ Qt runs without a window, and the editor's settings are left untouched.
 | `src/objecteditor.py` | editor for dialogs and menus |
 | `src/imageexport.py` | PNG files and dragging out of the window |
 | `src/imageimport.py` | conversion of pictures from other programs, adjustment dialog |
+| `src/clip.py` | elements on the clipboard |
 | `src/create.py` | empty files, new and copied elements |
 | `src/objtree.py` | structure of object trees: add, delete, move, menus |
 | `src/namefiles.py` | brings name files up to date |

@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (QApplication, QDockWidget, QFileDialog, QLabel, QMa
                              QWidget)
 
 import alerts
+import clip
 import create
 import dialogs
 import header
@@ -45,7 +46,7 @@ from texteditors import EDITORS, TextEditor
 from views import KEY, CategoryView, ElementTree, ErrorView, FileOverview, GoneView, NameDelegate
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.12'
+VERSION = '0.13'
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
               ('cursor', N_('Mauszeiger')))
@@ -89,6 +90,7 @@ class MainWindow(QMainWindow):
         a.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         a.triggered.connect(lambda: self._delete_node())
         self.tree.addAction(a)
+        self._clipboard_keys(self.tree)
         self.tree.setItemDelegate(NameDelegate(self.tree, lambda key: self.element(key), lambda: self.doc.name_limit, self._rename))
         self.tree.setEditTriggers(QTreeWidget.EditTrigger.NoEditTriggers)
         self.tree_dock = QDockWidget(tr('Resource'))
@@ -111,6 +113,8 @@ class MainWindow(QMainWindow):
         self.category_view = CategoryView()
         self.category_view.wanted.connect(lambda: self.create(self.where[1]))
         self.category_view.tiles.dragged.connect(lambda keys: self.drag_out(self.category_view.tiles, keys))
+        self._clipboard_keys(self.category_view.tiles)
+        self._clipboard_keys(self.category_view.table)
         self.category_view.opened.connect(lambda k: self.open_key(k, keep=True))
         for w in (self.welcome, self.file_view, self.category_view):
             self.overview.addWidget(w)
@@ -157,6 +161,15 @@ class MainWindow(QMainWindow):
     def screen_mode(self) -> objdraw.ScreenMode:
         return objdraw.SCREEN_MODES[self.screen_key]
 
+    def _clipboard_keys(self, w: QWidget):
+        """Ctrl+C and Ctrl+V only while the widget has the focus: editors have their own meaning for them."""
+        for key, slot in ((QKeySequence.StandardKey.Copy, self.copy_to_clipboard), (QKeySequence.StandardKey.Paste, self.paste_clipboard)):
+            a = QAction(w)
+            a.setShortcut(QKeySequence(key))
+            a.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
+            a.triggered.connect(lambda _=False, s=slot: s())
+            w.addAction(a)
+
     # ------------------------------------------------------------------ Menus
 
     def _build_menus(self):
@@ -194,7 +207,10 @@ class MainWindow(QMainWindow):
         for kind, text in create.KINDS:
             self.new_menu.addAction(tr(text), lambda k=kind: self.create(k))
         self.a_rename = act(m, '', N_('Umbenennen'), self.rename_current, 'F2')
-        self.a_copy = act(m, 'edit-copy', N_('Element duplizieren'), self.copy_element)
+        self.a_clip_copy = act(m, 'edit-copy', N_('Element kopieren'), self.copy_to_clipboard, 'Ctrl+Shift+C')
+        self.a_clip_paste = act(m, 'edit-paste', N_('Element einfügen'), self.paste_clipboard, 'Ctrl+Shift+V')
+        self.a_replace = act(m, '', N_('Durch Zwischenablage ersetzen'), self.replace_by_clipboard)
+        self.a_copy = act(m, '', N_('Element duplizieren'), self.copy_element)
         self.a_delete = act(m, 'edit-delete', N_('Element löschen'), self.delete_element)
         self.image_menu = self.menuBar().addMenu(tr('B&ild'))
         self.image_menu.aboutToShow.connect(self._fill_image_menu)
@@ -416,6 +432,14 @@ class MainWindow(QMainWindow):
         if key[0] in PICTURE_KINDS or key[0] == 'category' and key[1] in PICTURE_KINDS:
             m.addAction(tr('Als PNG in einen Ordner exportieren …'), lambda: self.export_pictures([key])).setEnabled(
                 any(not e.gone and e.state is not None for e in self._elements_at([key])))
+        m.addSeparator()
+        if key[0] != 'file':
+            m.addAction(tr('Kopieren'), lambda: self.copy_to_clipboard([key])).setEnabled(
+                any(not clip.why_not(e) for e in self._elements_at([key])))
+        m.addAction(tr('Einfügen'), lambda: self.paste_clipboard(key))
+        if el is not None and el.kind not in ('ted', 'menu', 'dialog'):
+            m.addAction(tr('Durch Zwischenablage ersetzen'), lambda: self.replace_by_clipboard(el)).setEnabled(
+                self._replacement(el) is not None)
         if el is not None and el.state is not None:
             m.addSeparator()
             m.addAction(tr('Rückgängig'), lambda: self.doc.undo(el)).setEnabled(bool(el.undo or el.gone))
@@ -862,6 +886,82 @@ class MainWindow(QMainWindow):
             return
         self.statusBar().showMessage(tr('{n} Bilder exportiert', n=len(done)), 8000)
 
+    def _chosen(self) -> list[tuple]:
+        """Keys of what the user is dealing with: node of the tree, selection in the overview or open tab."""
+        if self.tree.hasFocus() and self.tree.currentItem() is not None:
+            return [self.tree.currentItem().data(0, KEY)]
+        if self.tabs.currentIndex() > 0:
+            return [self._key_at(self.tabs.currentIndex())]
+        return self.category_view.selected() if self.where[0] == 'category' else []
+
+    def copy_to_clipboard(self, keys: list[tuple] | None = None):
+        """Elements with all their properties for this window or another one, a picture for other programs."""
+        if self.doc is None:
+            return
+        say = lambda text: self.statusBar().showMessage(text, 8000)
+        found = self._elements_at([k for k in (self._chosen() if keys is None else keys) if k != ('file',)])
+        good = [e for e in found if not clip.why_not(e)]
+        if not good:
+            say(clip.why_not(found[0]) if found else tr('Es ist nichts ausgewählt.'))
+            return
+        image = next((img for _, _, img in self.pictures(good)), None) if len(good) == 1 else None
+        try:
+            QApplication.clipboard().setMimeData(clip.mime(good, image=image))
+        except writer.WriteError as e:
+            say(tr('Kopieren nicht möglich: {e}', e=e))
+            return
+        text = tr('„{name}“ kopiert', name=good[0].title) if len(good) == 1 else tr('{n} Elemente kopiert', n=len(good))
+        if len(good) < len(found):
+            text += '; ' + tr('{n} nicht: {why}', n=len(found) - len(good), why=next(w for e in found if (w := clip.why_not(e))))
+        say(text)
+
+    def paste_clipboard(self, key: tuple | None = None):
+        """Copied elements as new ones. key: node that says what a picture from another program becomes."""
+        if self.doc is None:
+            return
+        say = lambda text: self.statusBar().showMessage(text, 8000)
+        mime = QApplication.clipboard().mimeData()
+        found = clip.from_mime(mime)
+        if found is not None and found.entries:
+            if any(e.kind == 'cursor' for e in found.entries) and self._why_no_import('cursor'):
+                say(self._why_no_import('cursor'))
+                return
+            new = clip.paste(self.doc, found)
+            self.open_key((new[0].kind, new[0].index) if len(new) == 1 else ('category', new[0].kind), keep=True)
+            say(tr('„{name}“ eingefügt', name=new[0].title) if len(new) == 1 else tr('{n} Elemente eingefügt', n=len(new)))
+            return
+        img = QApplication.clipboard().image()
+        files = imageimport.image_files(mime) if mime is not None else []
+        if img.isNull() and not files:
+            say(tr('In der Zwischenablage ist nichts, was sich hier einfügen lässt.'))
+            return
+        key = key or next(iter(self._chosen()), self.where)
+        kind = key[1] if key[0] == 'category' else key[0]
+        if kind not in IMAGE_KINDS:
+            say(tr('Für ein Bild aus einem anderen Programm zuerst Icons, Farb-Icons oder Bitmaps wählen.'))
+        elif self._why_no_import(kind):
+            say(self._why_no_import(kind))
+        else:
+            self.insert_images(kind, self._read_images(files) if files else [(tr('Zwischenablage'), img)])
+
+    def _replacement(self, el: Element | None):
+        """State on the clipboard that can take the place of the element's own, or None."""
+        found = clip.from_mime(QApplication.clipboard().mimeData())
+        if el is None or el.gone or el.state is None or found is None or len(found.entries) != 1:
+            return None
+        e = found.entries[0]
+        return create.fitting(e.el.state) if e.kind == el.kind and el.kind not in ('menu', 'dialog', 'ted') else None
+
+    def replace_by_clipboard(self, el: Element | None = None):
+        """All properties of the copied element; name, number and the objects showing it stay."""
+        el = el or self.current_element()
+        state = self._replacement(el)
+        if state is None:
+            self.statusBar().showMessage(tr('Dafür muss genau ein Bild oder Text derselben Art in der Zwischenablage liegen.'), 8000)
+            return
+        self.open_key((el.kind, el.index), keep=True)
+        self.doc.edit(el, state)
+
     def copy_element(self, el=None):
         el = el or self.current_element()
         if el is not None and create.can_copy(el):
@@ -942,6 +1042,9 @@ class MainWindow(QMainWindow):
         self.constants_menu.setEnabled(self.doc is not None)
         self.a_rename.setEnabled(bool(el and not el.gone and el.state is not None))
         self.a_copy.setEnabled(bool(el and create.can_copy(el)))
+        self.a_clip_copy.setEnabled(self.doc is not None)
+        self.a_clip_paste.setEnabled(self.doc is not None)
+        self.a_replace.setEnabled(bool(el and not el.gone and el.kind not in ('ted', 'menu', 'dialog')))
         self.a_delete.setEnabled(bool(el and not el.gone))
         self.a_save_as.setEnabled(self.doc is not None)
         self.a_undo.setEnabled(bool(el and (el.undo or el.gone)))

@@ -9,6 +9,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import common
+import clip
 import create
 import namefiles
 import objtree
@@ -89,7 +90,7 @@ def check(path: str) -> str:
             return f'Objekte: {e}'
     except Exception as e:
         return f'Objekte: {e!r}'
-    return check_structure(path)
+    return ''
 
 
 def check_structure(path: str) -> str:
@@ -129,7 +130,7 @@ def check_structure(path: str) -> str:
                 except rsc.RscError:
                     continue
                 return f'Struktur, {what}: {p.name} nicht angepasst'
-    return check_elements(path)
+    return ''
 
 
 def check_elements(path: str) -> str:
@@ -173,6 +174,50 @@ def check_elements(path: str) -> str:
     return ''
 
 
+def check_clip(path: str) -> str:
+    """Copy all elements into an empty file, and some of them also into the file itself, then save there."""
+    rnd = random.Random(6)
+    try:
+        source = Document(path)
+        for same in (False, True):
+            target = Document(path) if same else Document('x.rsc', create.empty_file(large=True))
+            if same and target.of_kind('cursor') and any(e.kind == 'image' for e in source.images):
+                continue
+            kinds = [k for k in ('icon', 'cicon', 'image', 'cursor', 'string', 'alert', 'dialog', 'menu') if source.of_kind(k)]
+            for kind in rnd.sample(kinds, min(3, len(kinds))) if same else kinds:
+                els = [e for e in source.of_kind(kind) if not clip.why_not(e)]
+                if same:
+                    els = rnd.sample(els, min(1, len(els)))
+                if not els:
+                    continue
+                found = clip.decode(clip.encode(els))
+                if found is None:
+                    return f'Zwischenablage: {kind} nicht lesbar'
+                for a, b in zip(els, clip.paste(target, found), strict=True):
+                    if kind in ('dialog', 'menu'):
+                        plain = lambda s: [(o.type, o.ext_type, o.state, o.x, o.y, o.w, o.h, o.spec, o.text, o.children, o.ref is None) for o in s.objects]
+                        same_state = plain(a.state) == plain(b.state)
+                    else:
+                        same_state = create.fitting(a.state) == b.state
+                    if not same_state:
+                        return f'Zwischenablage: {a.title} verändert'
+            if same:
+                target.verify(target.build())
+    except WriteError as e:
+        if '64 KB' not in str(e):
+            return f'Zwischenablage: {e}'
+    except Exception as e:
+        return f'Zwischenablage: {type(e).__name__} {e!r} {traceback.format_exc().splitlines()[-3:-1]}'
+    return ''
+
+
+CHECKS = (check, check_structure, check_elements, check_clip)
+
+
+def run(job: tuple[int, str]) -> str:
+    return CHECKS[job[0]](job[1])
+
+
 class Corpus(unittest.TestCase):
     @unittest.skipUnless(os.environ.get('RSC_CORPUS'), 'RSC_CORPUS nicht gesetzt')
     def test_corpus(self):
@@ -182,8 +227,10 @@ class Corpus(unittest.TestCase):
                 for f in (Path(folder, n) for n in names if n.lower().endswith('.rsc')):
                     if f.is_file():
                         files.setdefault(hashlib.sha1(f.read_bytes()).digest(), str(f))
-        with ProcessPoolExecutor(max(1, min(6, (os.cpu_count() or 2) // 2))) as ex:
-            bad = [f'{f}: {r}' for f, r in zip(files.values(), ex.map(check, files.values(), chunksize=4)) if r]
+        # every check on its own, the largest files first, two processors left for others
+        jobs = [(i, f) for f in sorted(files.values(), key=os.path.getsize, reverse=True) for i in range(len(CHECKS))]
+        with ProcessPoolExecutor(max(1, min(6, (os.cpu_count() or 3) - 2))) as ex:
+            bad = [f'{f}: {r}' for (_, f), r in zip(jobs, ex.map(run, jobs)) if r]
         print(f'{len(files)} echte Dateien geprüft')
         self.assertEqual(bad, [], '\n' + '\n'.join(bad))
 

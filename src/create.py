@@ -20,10 +20,10 @@ KINDS = (('dialog', N_('Dialog')), ('menu', N_('Menüleiste')), ('alert', N_('Al
 SIZE = 32                              # width and height of new images
 
 
-def empty_file() -> bytes:
-    """A resource in the standard format of the Atari without any contents."""
-    head = 36
-    return struct.pack('>18H', 0, *[head] * 9, *[0] * 7, head)
+def empty_file(large: bool = False) -> bytes:
+    """A resource in the standard format of the Atari without any contents. large: with room for more than 64 KB."""
+    head, layout, start = (72, '>HH17I', (3, 0)) if large else (36, '>18H', (0,))
+    return struct.pack(layout, *start, *[head] * 9, *[0] * 7, head)
 
 
 def _dialog() -> TreeState:
@@ -91,16 +91,22 @@ def can_copy(el) -> bool:
     return el.state is not None and not el.gone and el.kind != 'ted'
 
 
+def fresh_tree(state: TreeState, ref) -> TreeState:
+    """The objects of a tree as new ones. ref: object -> element the new object shows."""
+    return TreeState(tuple(replace(o, src=Source(), flags=o.flags & ~rsc.INDIRECT, ref=ref(o)) for o in state.objects))
+
+
+def fitting(state):
+    """The state as it can be written anew: some color icons fill the text field to the last byte."""
+    if isinstance(state, ImageState) and state.kind == 'cicon' and len(state.props['text']) >= TEXT_SIZE:
+        return state.with_props(text=state.props['text'][:TEXT_SIZE - 1])
+    return state
+
+
 def copy(doc: Document, el) -> ImageElement | TextElement | TreeElement:
     """Copy as a new element; a tree gets TEDINFOs of its own and shares the images."""
     state = el.state
     if isinstance(state, TreeState):
-        teds = {}
-        for o in state.objects:
-            if getattr(o.ref, 'kind', '') == 'ted':
-                teds[o.obj] = doc.new_ted(o.ref.state)
-        state = TreeState(tuple(replace(o, src=Source(), name='', flags=o.flags & ~rsc.INDIRECT, ref=teds.get(o.obj, o.ref))
-                                for o in state.objects))
-    elif el.kind == 'cicon' and len(state.props['text']) >= TEXT_SIZE:
-        state = state.with_props(text=state.props['text'][:TEXT_SIZE - 1])           # some fill the field to the last byte
-    return doc.add(el.kind, state)
+        state = fresh_tree(TreeState(tuple(replace(o, name='') for o in state.objects)),
+                           lambda o: doc.new_ted(o.ref.state) if getattr(o.ref, 'kind', '') == 'ted' else o.ref)
+    return doc.add(el.kind, fitting(state))
