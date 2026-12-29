@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 
+import extobj
 import objinfo
 from objdraw import (ADJ3DOUT, ADJ3DSTD, BLACK, G_BOX, G_IBOX, G_IMAGE, G_TITLE, HIDETREE, MAX_DEPTH,
                      OUTLINED, SHADOWED, Drawer, Obj, Screen, ScreenMode)
@@ -56,7 +57,8 @@ def convert(o: Object, mode: ScreenMode, names: DefNames | None) -> Obj:
     x, y, w, h = objinfo.pixels(o, mode.font.width, mode.font.height, mode.width)
     item = o.item if o.item is not None and o.item.kind != 'error' else None
     ob = Obj(o.type, x, y, w, h, flags=o.flags, state=o.state, spec=o.spec,
-             text=o.text or b'', ted=o.ted, label=label(o, names), key=o.index)
+             text=o.text or b'', ted=o.ted, label=label(o, names), key=o.index,
+             look=extobj.look(o.type, o.ext_type, o.flags, o.state, o.text, mode.extras))
     if item is not None:
         if o.type == G_IMAGE:
             ob.image, ob.image_color = item.variants[1].data, item.color

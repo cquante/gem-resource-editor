@@ -180,6 +180,24 @@ Neunummerieren auf Wunsch ändert bestehende Nummern. Menüs sind immer der Reih
 viele Objekte betroffen sind. Beim Speichern führt er die Namen in HRD-, DEF-, RSD-, DFN- und RSO-Dateien nach (mit
 `.bak`-Kopie). RSM-Dateien passt er nicht an.
 
+### Erweiterte Objekte
+
+Checkboxen, runde Radioknöpfe, Gruppenrahmen, Überschriften und Knöpfe mit unterstrichener Taste kennt das AES von Atari
+nicht. Dafür haben sich zwei Kennzeichnungen verbreitet, und der Editor versteht beide:
+
+| | MagiC | MyDial / FlyDial |
+|---|---|---|
+| Kennzeichen | `WHITEBAK` und das obere Byte von `ob_state` | Nummer im oberen Byte von `ob_type` |
+| Taste | Position im oberen Byte | `[` vor dem Buchstaben |
+| gezeichnet von | MagiC und XaAES, sonst cflib | einer Bibliothek im Programm |
+
+Für neue Dialoge empfiehlt sich die MagiC-Art. Ohne Unterstützung bleiben es gewöhnliche Knöpfe, der Dialog ist also
+weiter bedienbar. Angelegt werden erweiterte Objekte über das Plus-Menü; rechts wandeln „Art“ und „Taste“ vorhandene
+Objekte um. „Ansicht → Erweiterte Objekte“ zeigt zum Vergleich, wie ein einfaches AES den Dialog zeichnet. Andere Nummern
+in `ob_type` gehören dem jeweiligen Programm; sie bleiben erhalten und lassen sich als Zahl ändern.
+
+Im Testmodus löst Alt mit dem unterstrichenen Buchstaben das Objekt aus.
+
 ### Ausprobieren
 
 „Testen“ (F5) in einem Dialog, Menü oder Alert lässt ihn bedienen wie auf dem Atari, ganz ohne Emulator. Knöpfe, Radioknöpfe
@@ -248,6 +266,7 @@ Qt läuft ohne Fenster, und die Einstellungen des Editors bleiben unberührt.
 | `src/objecteditor.py` | Editor für Dialoge und Menüs |
 | `src/imageexport.py` | PNG-Dateien und Ziehen aus dem Fenster heraus |
 | `src/trial.py` | Ausprobieren von Dialogen, Menüs und Alerts |
+| `src/extobj.py` | erweiterte Objekte von MagiC und MyDial |
 | `src/imageimport.py` | Umwandlung von Bildern aus anderen Programmen, Anpassungsdialog |
 | `src/clip.py` | Elemente in der Zwischenablage |
 | `src/create.py` | leere Dateien, neue und kopierte Elemente |
@@ -271,6 +290,8 @@ Die Kommentare sind englisch. Die Oberflächentexte im Code sind deutsch und die
 - [EmuTOS](https://emutos.sourceforge.io/): AES, VDI und `tools/erd.c` sind die Referenz für Format und Darstellung;
   Schriften, Paletten und Alert-Symbole stammen von dort.
 - [rscview](https://github.com/th-otto/rscview) von Thorsten Otto: Quelle für das RSO-Format von ORCS.
+- Erweiterte Objekte: Dokumentation zu MagiC 3 und ORCS-Anleitung (Anhang A), beide bei
+  [tho-otto.m68k.eu](https://tho-otto.m68k.eu/hypview/); das Aussehen folgt [cflib](https://github.com/freemint/cflib).
 
 ## Lizenz
 

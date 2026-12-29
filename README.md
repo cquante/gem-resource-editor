@@ -174,6 +174,24 @@ renumbering on request changes existing numbers. Menus are always numbered in or
 objects are affected. When saving, it carries the names in HRD, DEF, RSD, DFN and RSO files along (with a `.bak` copy).
 RSM files are not adapted.
 
+### Extended objects
+
+Atari's AES has no checkboxes, round radio buttons, group frames, headlines or buttons with an underlined key. Two
+conventions for them have become common, and the editor understands both:
+
+| | MagiC | MyDial / FlyDial |
+|---|---|---|
+| Marked by | `WHITEBAK` and the high byte of `ob_state` | a number in the high byte of `ob_type` |
+| Key | position in the high byte | `[` before the letter |
+| Drawn by | MagiC and XaAES, elsewhere cflib | a library in the program |
+
+The MagiC kind is recommended for new dialogs. Without support the objects are ordinary buttons, so the dialog still
+works. Extended objects are added with the plus menu; “Kind” and “Key” on the right convert existing ones. “View →
+Extended objects” shows, for comparison, how a plain AES draws the dialog. Other numbers in `ob_type` belong to the
+program in question; they are kept and can be changed as a number.
+
+In the test mode, Alt with the underlined letter triggers the object.
+
 ### Trying it out
 
 “Test” (F5) in a dialog, menu or alert lets you operate it as on the Atari, without an emulator. Buttons, radio buttons and
@@ -242,6 +260,7 @@ Qt runs without a window, and the editor's settings are left untouched.
 | `src/objecteditor.py` | editor for dialogs and menus |
 | `src/imageexport.py` | PNG files and dragging out of the window |
 | `src/trial.py` | trying out dialogs, menus and alerts |
+| `src/extobj.py` | extended objects of MagiC and MyDial |
 | `src/imageimport.py` | conversion of pictures from other programs, adjustment dialog |
 | `src/clip.py` | elements on the clipboard |
 | `src/create.py` | empty files, new and copied elements |
@@ -264,6 +283,8 @@ Comments are written in English. The user interface texts in the code are German
 - [EmuTOS](https://emutos.sourceforge.io/): its AES, VDI and `tools/erd.c` are the reference for the format and
   the drawing; the fonts, palettes and alert icons come from there.
 - [rscview](https://github.com/th-otto/rscview) by Thorsten Otto: source for the RSO format of ORCS.
+- Extended objects: documentation of MagiC 3 and the ORCS manual (appendix A), both at
+  [tho-otto.m68k.eu](https://tho-otto.m68k.eu/hypview/); the looks follow [cflib](https://github.com/freemint/cflib).
 
 ## License
 

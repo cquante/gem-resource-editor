@@ -27,6 +27,7 @@ import alerts
 import clip
 import create
 import dialogs
+import extobj
 import header
 import i18n
 import imageexport
@@ -46,7 +47,7 @@ from texteditors import EDITORS, TextEditor
 from views import KEY, CategoryView, ElementTree, ErrorView, FileOverview, GoneView, NameDelegate
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.18'
+VERSION = '0.19'
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
               ('cursor', N_('Mauszeiger')))
@@ -69,6 +70,7 @@ class MainWindow(QMainWindow):
         self.palette_key = self._setting('palette', PALETTES, 'tt')
         self.screen_key = self._setting('screen', objdraw.SCREEN_MODES, 'vga16')
         self.threed = self.settings.value('threed', True, type=bool)
+        self.extras = self._setting('extras', dict(extobj.STYLES), 'all')
         self._stale = False
         self._dragged = ''                          # what is being dragged over the window
         self._drop_item: QTreeWidgetItem | None = None
@@ -159,7 +161,7 @@ class MainWindow(QMainWindow):
 
     @property
     def screen_mode(self) -> objdraw.ScreenMode:
-        return objdraw.SCREEN_MODES[self.screen_key]
+        return replace(objdraw.SCREEN_MODES[self.screen_key], extras=self.extras)
 
     def _clipboard_keys(self, w: QWidget):
         """Ctrl+C and Ctrl+V only while the widget has the focus: editors have their own meaning for them."""
@@ -219,7 +221,8 @@ class MainWindow(QMainWindow):
         m = self.menuBar().addMenu(tr('&Ansicht'))
         for title, items, current, slot in (
                 (N_('Palette'), [(k, v[0]) for k, v in PALETTES.items()], self.palette_key, self.set_palette),
-                (N_('Bildschirm'), [(k, v.name) for k, v in objdraw.SCREEN_MODES.items()], self.screen_key, self.set_screen)):
+                (N_('Bildschirm'), [(k, v.name) for k, v in objdraw.SCREEN_MODES.items()], self.screen_key, self.set_screen),
+                (N_('Erweiterte Objekte'), extobj.STYLES, self.extras, self.set_extras)):
             sub, group = m.addMenu(tr(title)), QActionGroup(self)
             for key, text in items:
                 a = sub.addAction(tr(text))
@@ -1117,6 +1120,11 @@ class MainWindow(QMainWindow):
     def set_screen(self, key: str):
         self.screen_key = key
         self.settings.setValue('screen', key)
+        self._redraw()
+
+    def set_extras(self, key: str):
+        self.extras = key
+        self.settings.setValue('extras', key)
         self._redraw()
 
     def set_threed(self, on: bool):

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from extobj import Look
 from fonts import FONT_6X6, FONT_8X8, FONT_8X16, Font
 from i18n import N_, tr
 from palettes import VDI_TO_HW
@@ -76,6 +77,7 @@ class ScreenMode:
     width: int             # screen width (object width of 80 characters = full width)
     height: int
     aspect: int = 1        # pixel height relative to its width (ST medium: 2)
+    extras: str = ''       # extended objects to be drawn, see extobj.STYLES
 
     @property
     def ncolors(self) -> int:
@@ -110,6 +112,7 @@ class Obj:
     label: str = ''                   # description for the status bar
     key: object = None                # returned by Rendered.hit (e.g. object index)
     children: list[Obj] = field(default_factory=list)
+    look: Look | None = None          # extended object
 
 
 def cdiv(a: int, b: int) -> int:
@@ -538,6 +541,10 @@ class Drawer:
                 changecol = not self.xor_is_ok(obj, flags)
         c = t
         scr.hits.append((inside(t, -3) if state & OUTLINED else t, obj))
+        if obj.look is not None and obj.look.kind != 'key':
+            self.draw_extended(scr, obj, t)
+            return
+        shown = obj.look.text if obj.look is not None else obj.text
 
         bcol, icol = BLACK, WHITE
         if obtype != G_STRING:
@@ -614,8 +621,8 @@ class Drawer:
                 self.draw_userdef(scr, t)
 
         x, y, w, h = t
-        if obtype in (G_STRING, G_TITLE, G_BUTTON) and obj.text:
-            n = len(obj.text)
+        if obtype in (G_STRING, G_TITLE, G_BUTTON) and shown:
+            n = len(shown)
             tcol = WHITE if (obtype == G_BUTTON and changecol and state & SELECTED) else BLACK
             tmpx, tmpy = x, y + cdiv(h - self.hchar, 2)
             if obtype == G_BUTTON:
@@ -623,11 +630,13 @@ class Drawer:
                 if movetext and not state & SELECTED:
                     tmpx, tmpy = tmpx - 1, tmpy - 1
             if (self.nicelines and obtype == G_STRING and state & DISABLED
-                    and obj.text.strip(b'-') == b''):
+                    and shown.strip(b'-') == b''):
                 scr.line(x, y + h // 2, x + w - 1, y + h // 2, BLACK)
             else:
-                scr.text(tmpx, tmpy, obj.text, tcol, MD_TRANS)
-            if self.extended and obtype == G_STRING and state & WHITEBAK and (state & 0xFF00) == 0xFF00:
+                scr.text(tmpx, tmpy, shown, tcol, MD_TRANS)
+                if obj.look is not None:
+                    self.underline(scr, tmpx, tmpy, obj.look, tcol)
+            if obj.look is None and self.extended and obtype == G_STRING and state & WHITEBAK and (state & 0xFF00) == 0xFF00:
                 scr.line(x, y + h + 2, x + w, y + h + 2, LBLACK)
                 if self.threed:
                     scr.line(x, y + h + 1, x + w, y + h + 1, WHITE)
@@ -659,6 +668,78 @@ class Drawer:
 
         if self.threed and flags & FL3DOBJ:
             self.add_3d_effect(scr, c, state, effect_th, icol)
+
+    # -------------------------------------------------------------- Extended objects (extobj)
+
+    def underline(self, scr: Screen, x: int, y: int, look: Look, pen: int, font: Font | None = None) -> None:
+        if look.under is not None:
+            f = font or self.mode.font
+            scr.fill(x + look.under * f.width, y + f.height - 1, f.width, 1, pen, FIS_SOLID)
+
+    def draw_extended(self, scr: Screen, obj: Obj, t: tuple[int, int, int, int]) -> None:
+        """After userdef.c of cflib, which imitates the looks of MagiC."""
+        x, y, w, h = t
+        look, selected, size = obj.look, bool(obj.state & SELECTED), self.hchar - 1
+        colored = self.threed and self.ncolors > LWHITE
+        light = LBLACK if colored else BLACK
+        if look.kind in ('check', 'radio'):
+            top = y + cdiv(h - self.hchar, 2)
+            if look.kind == 'radio':
+                self.disc(scr, x, top, size, selected)
+            else:
+                scr.fill(x, top, size, size, WHITE, FIS_SOLID)
+                scr.box(x, top, size, size, BLACK)
+                if selected:
+                    scr.line(x, top, x + size - 1, top + size - 1, BLACK)
+                    scr.line(x, top + size - 1, x + size - 1, top, BLACK)
+            left = x + self.hchar + self.wchar
+            scr.text(left, top, look.text, BLACK, MD_TRANS)
+            self.underline(scr, left, top, look, BLACK)
+        elif look.kind == 'headline':
+            scr.text(x, y, look.text, BLACK, MD_TRANS)
+            self.underline(scr, x, y, look, BLACK)
+            line = y + max(self.hchar, h - 1)
+            if colored:
+                scr.line(x, line - 1, x + w - 1, line - 1, WHITE)
+            scr.line(x, line, x + w - 1, line, light)
+        elif look.kind == 'group':
+            font = FONT_6X6 if obj.state & (CHECKED | SHADOWED) else self.mode.font
+            left, right, top, bottom = x, x + w - 1, y + self.hchar // 2, y + h - 1
+            gap = (x + font.width, x + font.width * (1 + len(look.text)))
+            for shift, pen in ((1, WHITE), (0, light)) if colored else ((0, light),):
+                r = right - (colored and not shift)            # the light line lies right and below
+                b = bottom - (colored and not shift)
+                scr.line(left + shift, top + shift, left + shift, b, pen)
+                scr.line(left + shift, b, r, b, pen)
+                scr.line(r, b, r, top + shift, pen)
+                if look.text:
+                    scr.line(left + shift, top + shift, min(gap[0], r), top + shift, pen)
+                    if gap[1] < r:
+                        scr.line(gap[1], top + shift, r, top + shift, pen)
+                else:
+                    scr.line(left + shift, top + shift, r, top + shift, pen)
+            ty = y + (self.hchar - font.height) // 2
+            scr.text(gap[0], ty, look.text, BLACK, MD_TRANS, font)
+            self.underline(scr, gap[0], ty, look, BLACK, font)
+        elif look.kind == 'corner':
+            scr.fill(x, y, w, h, WHITE, FIS_SOLID)
+            for line in ((x, y, x, y + h - 1), (x, y + h - 1, x + w - 1, y + h - 1), (x, y, x + w - 1, y + h - 1)):
+                scr.line(*line, BLACK)
+        elif look.kind == 'circle':
+            self.disc(scr, x + (w - size) // 2, y + cdiv(h - size, 2), size, selected)
+        if obj.state & DISABLED:
+            col = self.backgrcol if self.threed and (obj.flags & FL3DMASK) == FL3DBAK else WHITE
+            scr.fill(x, y, w, h, col, FIS_PATTERN, IP_4PATT, MD_TRANS)
+
+    @staticmethod
+    def disc(scr: Screen, x: int, y: int, size: int, filled: bool) -> None:
+        """A circle of odd size, with a dot in it if filled."""
+        m = size // 2
+        for dy in range(-m, m + 1):
+            for limit, pen in ((m + .3, BLACK), (m - .8, WHITE), *(((m - 2.8 if m > 4 else m - 1.7, BLACK),) if filled else ())):
+                if abs(dy) <= limit:
+                    half = int((limit * limit - dy * dy) ** .5)
+                    scr.fill(x + m - half, y + m + dy, 2 * half + 1, 1, pen, FIS_SOLID)
 
     def draw_userdef(self, scr: Screen, t: tuple[int, int, int, int]) -> None:
         """Placeholder: G_USERDEF is drawn by the program itself."""

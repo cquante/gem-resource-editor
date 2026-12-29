@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboB
 
 import clip
 import dialogs
+import extobj
 import objdraw
 import objinfo
 import palettes
@@ -79,6 +80,19 @@ def new_object(kind: int, doc: Document) -> ObjState:
     }[kind]()
     return replace(o, **changes)
 
+
+
+def new_extended(form: extobj.Form, doc: Document) -> ObjState:
+    """A new checkbox, group frame and so on."""
+    o = new_object(form.types[0], doc)
+    kind = form.key[2:]
+    text = {'check': tr('Checkbox'), 'radio': tr('Radioknopf'), 'group': f' {tr("Gruppe")} ', 'head': tr('Überschrift'),
+            'key': tr('Knopf'), 'text': tr('Neuer Text')}.get(kind)
+    w, h = form.size
+    if text is not None:
+        o = replace(o, text=rsc.from_edit(text))
+        w = w or len(text) + (3 if kind in ('check', 'radio') else 0)
+    return replace(o, w=w, h=h, **extobj.with_form(o, form))
 
 
 def encode(px: int, cell: int) -> int:
@@ -166,6 +180,20 @@ def check_tree(state: TreeState, tree: rsc.Tree, kind: str, mode) -> list[str]:
             if c.obj in size and (x < 0 or y < 0 or x + w > size[parent.obj][2] or y + h > size[parent.obj][3]):
                 outside.append(c.obj)
     listing = lambda ns: ', '.join(map(str, ns[:8])) + (' …' if len(ns) > 8 else '')
+    clickable = objdraw.SELECTABLE | objdraw.EDITABLE | objdraw.TOUCHEXIT
+    for parent in state.objects:
+        for i, c in enumerate(parent.children):
+            g = state.get(c)
+            seen = extobj.look(g.type, g.ext_type, g.flags, g.state, g.text)
+            if seen is None or seen.kind != 'group' or c not in size:
+                continue
+            x, y, w, h = size[c]
+            middle = {n: (size[n][0] + size[n][2] // 2, size[n][1] + size[n][3] // 2)
+                      for n in parent.children[:i] if n in size and state.get(n).flags & clickable}
+            covered = [n for n, (mx, my) in middle.items() if x <= mx < x + w and y <= my < y + h]
+            if covered:
+                out.append(tr('Gruppenrahmen {n} liegt über Objekten, die dadurch nicht anklickbar sind; er gehört in der '
+                              'Reihenfolge davor: Objekt {list}', n=c, list=listing(covered)))
     if outside:
         out.append(tr('Ragt über das Elternobjekt hinaus und ist dort nicht anklickbar: Objekt {list}',
                       list=listing(sorted(outside))))
@@ -585,6 +613,20 @@ class ObjectEditor(QWidget):
         self.type_box = QComboBox()
         self.type_box.activated.connect(lambda _: self.change(type=self.type_box.currentData()))
         form.addRow(tr('Typ'), self.type_box)
+        self.form_box = QComboBox()
+        self.form_box.setToolTip(tr('MagiC und XaAES zeichnen die MagiC-Arten selbst, sonst braucht das Programm eine Bibliothek wie MyDial oder cflib'))
+        self.form_box.activated.connect(lambda _: self._set_form())
+        form.addRow(tr('Art|Objekt'), self.form_box)
+        self.shortcut = GemLineEdit(1)
+        self.shortcut.setToolTip(tr('Dieses Zeichen des Textes wird unterstrichen; zusammen mit Alternate löst es das Objekt aus'))
+        self.shortcut.textEdited.connect(self._set_shortcut)
+        self.shortcut_label = QLabel(tr('Taste|Objekt'))
+        form.addRow(self.shortcut_label, self.shortcut)
+        self.ext_type = QSpinBox()
+        self.ext_type.setRange(0, 255)
+        self.ext_type.setToolTip(tr('Oberes Byte von ob_type; die Bedeutung bestimmt das Programm oder seine Bibliothek'))
+        self.ext_type.valueChanged.connect(lambda v: self.change('ext_type', ext_type=v))
+        form.addRow(tr('Erweiterter Typ'), self.ext_type)
 
         self.text = GemLineEdit()
         self.text.textEdited.connect(self._set_text)
@@ -791,6 +833,8 @@ class ObjectEditor(QWidget):
 
         self.test_result.setText(
             tr('Neben den Dialog geklickt: Das AES gibt nur einen Ton aus.') if r.kind == 'beep' else
+            tr('Ecke {item}: Hiermit lässt sich der Dialog verschieben, wenn das Programm eine Bibliothek dafür benutzt.', item=what(r.obj))
+            if r.kind == 'corner' else
             tr('Gesperrter Eintrag {item}: Das Programm erfährt nichts davon.', item=what(r.obj)) if r.kind == 'locked' else
             tr('Das Programm bekommt MN_SELECTED: Titel {title}, Eintrag {item}', title=what(r.title), item=what(r.obj)) if r.kind == 'item' else
             tr('form_do() liefert {value}: Doppelklick auf Objekt {item}', value=f'0x{trial.DOUBLE | r.obj:04X}', item=what(r.obj)) if r.double else
@@ -896,7 +940,7 @@ class ObjectEditor(QWidget):
         """Flags, status and colors can be set for all selected objects at once."""
         self.panel_title.setText(f'<b>{tr("{n} Objekte gewählt", n=len(chosen))}</b><br>'
                                  + tr('Änderungen gelten für alle; Farben und 3D-Art zeigt Objekt {n}.', n=self.current))
-        for w in (self.name, self.type_box, self.text_row, self.open_button, self.char_row,
+        for w in (self.name, self.type_box, self.form_box, self.shortcut, self.ext_type, self.text_row, self.open_button, self.char_row,
                   *(s for pair in self.coords.values() for s in pair)):
             w.setEnabled(False)
         for boxes, field in ((self.flag_boxes, 'flags'), (self.state_boxes, 'state')):
@@ -908,7 +952,7 @@ class ObjectEditor(QWidget):
             w.setEnabled(on)
 
     def _panel_widgets(self) -> list[QWidget]:
-        return [self.name, self.type_box, self.text_row, self.open_button, self.spec_box, self.threed,
+        return [self.name, self.type_box, self.form_box, self.shortcut, self.ext_type, self.text_row, self.open_button, self.spec_box, self.threed,
                 self.char_row, *(s for pair in self.coords.values() for s in pair), *self.flag_boxes.values(),
                 *self.state_boxes.values()]
 
@@ -921,6 +965,7 @@ class ObjectEditor(QWidget):
             self.type_box.addItem(rsc.OBJ_TYPES.get(t) or tr('Typ {n}', n=t), t)
         self.type_box.setCurrentIndex(group.index(s.type))
         self.type_box.setEnabled(len(group) > 1)
+        self._fill_form(s)
         for w in (self.text_label, self.text_row):
             w.setVisible(s.text is not None)
         if s.text is not None:
@@ -953,7 +998,41 @@ class ObjectEditor(QWidget):
         for bit, c in self.state_boxes.items():
             c.show_values({bool(s.state & bit)})
 
+    def _fill_form(self, s: ObjState):
+        now, choice = extobj.form_of(s), extobj.forms(s.type)
+        self.form_box.clear()
+        for f in choice or [extobj.NORMAL]:
+            self.form_box.addItem(tr(f.title), f)
+        if now is None or now not in choice and now is not extobj.NORMAL:                             # a number of the program's own
+            self.form_box.addItem(tr('unbekannt'), None)
+            self.form_box.setCurrentIndex(self.form_box.count() - 1)
+        else:
+            self.form_box.setCurrentIndex(max(0, choice.index(now) if now in choice else 0))
+        self.form_box.setEnabled(len(choice) > 1)
+        seen = extobj.look(s.type, s.ext_type, s.flags, s.state, s.text)
+        possible = extobj.with_key(s, b'') is not None and s.text is not None
+        self.shortcut.show_text(rsc.to_edit(seen.key) if seen else '')
+        self.shortcut_label.setVisible(possible)
+        self.shortcut.setVisible(possible)
+        self.ext_type.setValue(s.ext_type)
+
     # ------------------------------------------------------------------ Editing
+
+    def _set_form(self):
+        form = self.form_box.currentData()
+        if form is not None and self.current is not None:
+            self.change(**extobj.with_form(self.state.get(self.current), form))
+
+    def _set_shortcut(self, text: str):
+        raw = self._raw(text)
+        if raw is None or self.current is None:
+            return
+        changes = extobj.with_key(self.state.get(self.current), raw)
+        if changes is None:
+            self.status.emit(tr('„{c}“ kommt im Text nicht vor oder steht zu weit hinten', c=text))
+            self._show_object()
+        else:
+            self.change(**changes)
 
     def change(self, merge=None, **changes):
         if self._loading or self.current is None:
@@ -1169,6 +1248,11 @@ class ObjectEditor(QWidget):
                 m.addSeparator()
             else:
                 m.addAction(tr(entry[1]), lambda t=entry[0]: self.add(new_object(t, self.doc)))
+        sub = m.addMenu(tr('Erweiterte Objekte'))
+        for f in extobj.FORMS:
+            if f.key == 'd-key':
+                sub.addSeparator()
+            sub.addAction(tr(f.title), lambda f=f: self.add(new_extended(f, self.doc)))
         m.addSeparator()
         for kind, typ, text in IMAGE_OBJECTS:
             images = [e for e in self.doc.of_kind(kind) if e.state is not None and not e.gone]

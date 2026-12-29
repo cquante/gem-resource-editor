@@ -31,7 +31,7 @@ DOUBLE = 0x8000                        # added by form_do() after a double click
 @dataclass(frozen=True)
 class Result:
     """What the program would get to know, or the user to hear."""
-    kind: str                          # 'exit' | 'beep' | 'item' | 'locked'
+    kind: str                          # 'exit' | 'beep' | 'corner' | 'item' | 'locked'
     obj: int = 0
     double: bool = False
     title: int = 0
@@ -138,6 +138,9 @@ class Trial:
     def double(self, x: int, y: int) -> Result | None:
         """The second click of a double click; the AES reports both as one event."""
 
+    def shortcut(self, char: bytes) -> Result | None:
+        """A letter or digit together with Alternate."""
+
     def key(self, key: bytes | str) -> Result | None:
         """A character, or the name of a key: return, tab, up, down, left, right, backspace, delete, escape."""
 
@@ -189,6 +192,11 @@ class Form(Trial):
         ob = find(self.objs[0], x + self.x0, y + self.y0, self.threed)
         if ob is None:
             return Result('beep')
+        if ob.look is not None and ob.look.kind == 'corner':
+            return Result('corner', self.number(ob))           # moving the dialog is up to the library
+        return self._down(ob)
+
+    def _down(self, ob: Obj) -> Result | None:
         leaves = bool(ob.flags & TOUCHEXIT)
         if ob.flags & SELECTABLE and not ob.state & DISABLED:
             if not ob.flags & RBUTTON:
@@ -243,6 +251,19 @@ class Form(Trial):
             ob = self.objs[self.edit]
             text, self.index = typed(ob.ted, ob.ted.text, self.index, key)
             ob.ted = replace(ob.ted, text=text)
+        return None
+
+    def shortcut(self, char: bytes) -> Result | None:
+        """Alternate and a character, as handled by MagiC and the libraries for extended objects."""
+        self._resume()
+        for ob in self.objs.values():
+            if (ob.look is not None and ob.look.key == char and not ob.flags & HIDETREE and not ob.state & DISABLED
+                    and ob.flags & (SELECTABLE | TOUCHEXIT)):
+                result = self._down(ob)
+                if self.watched is not None:
+                    (_, _, leaves), self.watched = self.watched, None
+                    result = self._clicked(ob, leaves)
+                return result
         return None
 
     def draw(self):
@@ -452,7 +473,7 @@ class TrialView(RenderedView):
 
     def event(self, event):
         """Keys for the dialog are no shortcuts of the editor here."""
-        if event.type() == QEvent.Type.ShortcutOverride and self._key(event) is not None:
+        if event.type() == QEvent.Type.ShortcutOverride and (self._key(event) is not None or self._alternate(event) is not None):
             event.accept()
             return True
         return super().event(event)
@@ -473,7 +494,17 @@ class TrialView(RenderedView):
         except ValueError:                                     # not in the Atari character set
             return None
 
+    @staticmethod
+    def _alternate(event) -> bytes | None:
+        key = event.key()
+        letter = Qt.Key.Key_A <= key <= Qt.Key.Key_Z or Qt.Key.Key_0 <= key <= Qt.Key.Key_9
+        return bytes((int(key),)) if letter and event.modifiers() == Qt.KeyboardModifier.AltModifier else None
+
     def keyPressEvent(self, event):
+        char = self._alternate(event)
+        if char is not None and self.trial is not None:
+            self._pass(self.trial.shortcut, char)
+            return
         key = self._key(event)
         if key is None or self.trial is None:
             super().keyPressEvent(event)
