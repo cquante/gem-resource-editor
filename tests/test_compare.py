@@ -228,5 +228,25 @@ class Tab(unittest.TestCase):
         self.assertEqual(w.tabs.count(), 1)
 
 
+
+class Notes(unittest.TestCase):
+    def test_notes(self):
+        mine, theirs = common.document(), common.document()
+        a, b = (d.of_kind('dialog')[0] for d in (mine, theirs))
+        theirs.edit(b, b.state.with_obj(1, note='neu'), note='ihr\nzwei')
+        different = lambda **kw: [p for p in compare.compare(mine, theirs, **kw).pairs if p.changes or p.objects]
+        self.assertEqual(different(), [])                        # only one file has comments
+        mine.edit(a, a.state.with_obj(2, note='meins'), note='mein')
+        pair = different()[0]
+        self.assertEqual([(c.kind, c.mine, c.theirs) for c in pair.changes], [('note', 'mein', 'ihr / zwei')])
+        self.assertEqual([[(c.kind, c.mine, c.theirs) for c in o.changes] for o in pair.objects], [[('note', '–', 'neu')], [('note', 'meins', '–')]])
+        self.assertEqual(different(ignore=frozenset({'note'})), [])
+        compare.take(mine, theirs, pair, frozenset({'note'}))
+        self.assertEqual((a.note, a.state.get(1).note, a.state.get(2).note), ('mein', '', 'meins'))
+        compare.take(mine, theirs, pair)
+        self.assertEqual((a.note, a.state.get(1).note, a.state.get(2).note), ('ihr\nzwei', 'neu', ''))
+        self.assertEqual(different(), [])
+
+
 if __name__ == '__main__':
     unittest.main()

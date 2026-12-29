@@ -33,7 +33,7 @@ TED_LOOK = {'valid': N_('Gültigkeit'), 'font': N_('Schrift'), 'fontid': N_('Sch
 
 @dataclass(frozen=True)
 class Change:
-    kind: str                          # 'text' | 'place' | 'look' | 'name' | 'image'
+    kind: str                          # 'text' | 'place' | 'look' | 'name' | 'note' | 'image'
     what: str
     mine: str
     theirs: str
@@ -295,11 +295,17 @@ def _title(o: ObjState) -> str:
     return o.name or objinfo.type_name(o) + (f' „{text[:30]}{"…" if len(text) > 30 else ""}“' if text else '')
 
 
+def _noted(mine: Document, theirs: Document) -> bool:
+    """If only one file has comments at all, every one of them would be a difference."""
+    return bool(mine.numbered_notes()[0]) and bool(theirs.numbered_notes()[0])
+
+
 def compare(mine: Document, theirs: Document, ignore: frozenset[str] = frozenset()) -> Result:
     """ignore: kinds of changes that do not count."""
     contents, pairs, renumbered = _Contents(), [], False
     partners: dict[int, ImageElement] = {}                     # objects showing two versions of an image do not differ, the image does
     named = bool(mine.numbered_names()[0]) and bool(theirs.numbered_names()[0])        # otherwise every name would be a difference
+    noted, line = _noted(mine, theirs), lambda text: text.replace('\n', ' / ') or '–'
     wanted = lambda changes: [c for c in changes if c.kind not in ignore]
     for kinds in sorted(GROUPS, key=lambda g: 'menu' in g):    # trees last, they need the images
         a, b = ([e for e in d.elements if e.kind in kinds and not e.gone] for d in (mine, theirs))
@@ -320,6 +326,8 @@ def compare(mine: Document, theirs: Document, ignore: frozenset[str] = frozenset
                 partners[id(y)] = x
             if named and x.nameable and y.nameable and x.name != y.name:
                 p.changes += wanted([Change('name', tr('Name'), x.name or '–', y.name or '–')])
+            if noted and x.nameable and y.nameable and x.note != y.note:
+                p.changes += wanted([Change('note', tr('Kommentar'), line(x.note), line(y.note))])
             if x.state is None or y.state is None:
                 if x.error != y.error:
                     p.changes.append(Change('image', tr('Fehler'), x.error or '–', y.error or '–'))
@@ -336,6 +344,8 @@ def compare(mine: Document, theirs: Document, ignore: frozenset[str] = frozenset
                                              and (contents.ref(o) == contents.ref(q) or partners.get(id(q.ref)) is o.ref), moved)
                     if named and o.name != q.name:
                         changes.append(Change('name', tr('Name'), o.name or '–', q.name or '–'))
+                    if noted and o.note != q.note:
+                        changes.append(Change('note', tr('Kommentar'), line(o.note), line(q.note)))
                     if changes := wanted(changes):
                         p.objects.append(ObjectPair(n, m, _title(o), changes))
             elif isinstance(x, ImageElement):
@@ -379,8 +389,10 @@ def take(doc: Document, theirs: Document, pair: Pair, ignore: frozenset[str] = f
     taken = {n for n, _ in doc.numbered_names()[0].values()} - ({x.name} if x.name else set())
     fits = lambda n: bool(n) and len(n) <= doc.name_limit
     name = name if fits(name) and name not in taken else x.name
+    noted = _noted(doc, theirs)
+    note = lambda ours, other: ours if 'note' in ignore else other if noted else ours or other
     if isinstance(y, TreeElement):
-        state = _merged(doc, pair, ignore, taken, fits)
+        state = _merged(doc, pair, ignore, taken, fits, note)
     elif isinstance(y, ImageElement):
         s, state = x.state, create.fitting(y.state)
         keep = {k: s.props[k] for k in state.props if k in s.props and (
@@ -388,11 +400,11 @@ def take(doc: Document, theirs: Document, pair: Pair, ignore: frozenset[str] = f
         state = state.with_props(**keep) if keep else state
     else:
         state = x.state if 'text' in ignore else y.state
-    doc.edit(x, state, name=name, note=x.note or y.note)
+    doc.edit(x, state, name=name, note=note(x.note, y.note))
     return x
 
 
-def _merged(doc: Document, pair: Pair, ignore: frozenset[str], taken: set[str], fits) -> TreeState:
+def _merged(doc: Document, pair: Pair, ignore: frozenset[str], taken: set[str], fits, note) -> TreeState:
     """Their tree with TEDINFOs and images of this file; objects that were there remain the same ones."""
     old, partner = pair.mine.state, {m: n for n, m in pair.matched if m is not None}
     adopted = clip.adopted(doc, pair.theirs.state, lambda o: _own_ref(old.get(partner.get(o.obj)), o, ignore, pair.partners))
@@ -405,7 +417,7 @@ def _merged(doc: Document, pair: Pair, ignore: frozenset[str], taken: set[str], 
         taken = taken | {name} if name else taken
         changes: dict = {'name': name}
         if mine is not None:
-            changes['note'] = mine.note or their.note
+            changes['note'] = note(mine.note, their.note)
             stored = lambda o: (o.type, o.text is None, o.spec is None, type(o.ref), getattr(o.ref, 'kind', ''))
             if stored(mine) == stored(new):                    # the same object for the writer and for name files
                 changes.update(src=mine.src, raw=mine.raw, flags=new.flags & ~rsc.INDIRECT | mine.flags & rsc.INDIRECT)

@@ -238,6 +238,21 @@ Vom Editor geschriebene Dateien neben der Resource werden bei jedem Speichern er
 unberührt. Namen, die eine Sprache nicht erlaubt oder nicht unterscheiden kann (Pascal und GFA-Basic achten nicht auf
 Groß- und Kleinschreibung), meldet der Editor; sie stehen dann nur als Kommentar in der Datei.
 
+### Quelltext statt RSC-Datei
+
+„Datei → Als Quelltext schreiben“ schreibt die ganze Resource so, dass sie fest ins Programm kommt, etwa für ein Accessory
+ohne RSC-Datei daneben.
+
+| Sprache | Datei | Verwendung |
+|---|---|---|
+| C (Pure C, AHCC, gcc mit gemlib) | `.rsh` | in einem Modul einbinden, einmal `name_rsc_init()` aufrufen |
+| Pascal | `.pas` | Unit; einmal `name_init(wchar, hchar, width)` aufrufen |
+| Assembler | `.s` | Tabellen `name_rsc_trees`, `_strings` und `_images`; vor dem ersten Zeichnen `rsrc_obfix` für alle Objekte |
+
+`name_rsc_tree[n]`, `name_rsc_string[n]` und `name_rsc_image[n]` (in Pascal Funktionen) ersetzen `rsrc_gaddr`. Die Nummern
+liefern weiterhin die Konstanten. Farb-Icons erscheinen nur einfarbig, weil erst `rsrc_load` sie für den Bildschirm
+umwandelt, und die Adressen für `G_USERDEF` trägt das Programm ein. Auch diese Dateien erneuert der Editor beim Speichern.
+
 ### Kommentare
 
 Umschalt+F2 kommentiert das im Baum gewählte Element oder das in einem Dialog gewählte Objekt, etwa „nur sichtbar, wenn
@@ -340,6 +355,7 @@ Qt läuft ohne Fenster, und die Einstellungen des Editors bleiben unberührt.
 | `src/objtree.py` | Aufbau der Objektbäume: Anlegen, Löschen, Umordnen, Menüs |
 | `src/namefiles.py` | hält Namensdateien aktuell |
 | `src/header.py` | Konstanten für C, Pascal, GFA-Basic und Assembler |
+| `src/source.py` | Resource als Quelltext für C, Pascal und Assembler |
 | `src/texteditors.py` | Editoren für Strings, Alerts und TEDINFOs |
 | `src/compare.py`, `src/compareview.py` | Vergleich zweier Resourcen |
 | `src/notepanel.py` | Kommentare zu Elementen und Objekten |

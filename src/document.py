@@ -978,6 +978,9 @@ class Document:
                 self._write(target.with_suffix('.RSO' if target.suffix.isupper() else '.rso'), namefiles.new_rso(full, comments))
             for old, language in header.find(target).items():
                 notes += self.write_constants(old, language, target.name)
+            import source                                      # needs this module itself
+            for old, language in source.find(target).items():
+                source.write(self, old, language, target.name)
         except (OSError, ValueError) as e:                     # the resource itself has been written
             notes.append(str(e))
         self.name_notes = [n for n in notes if n]

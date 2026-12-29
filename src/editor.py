@@ -35,6 +35,7 @@ import imageimport
 import objdraw
 import objinfo
 import rsc
+import source
 import templates
 import theme
 import translation
@@ -53,7 +54,7 @@ from translationdialog import LanguagesDialog, TranslationDialog
 from views import KEY, CategoryView, ElementTree, ErrorView, FileOverview, GoneView, NameDelegate
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.26'
+VERSION = '0.27'
 TABLE_FILES = N_('Tabellen (*.csv *.CSV *.tsv *.txt);;Alle Dateien (*)')
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
@@ -223,6 +224,9 @@ class MainWindow(QMainWindow):
         self.constants_menu = m.addMenu(tr('Konstanten schreiben'))
         for key, lang in header.LANGUAGES.items():
             self.constants_menu.addAction(tr(lang.title) + ' …', lambda k=key: self.write_constants(k))
+        self.source_menu = m.addMenu(tr('Als Quelltext schreiben'))
+        for key, (title, _) in source.LANGUAGES.items():
+            self.source_menu.addAction(tr(title) + ' …', lambda k=key: self.write_source(k))
         self.a_compare = act(m, '', N_('Mit anderer Datei vergleichen …'), self.compare_dialog)
         self.translate_menu = m.addMenu(tr('Übersetzen'))
         self.translate_menu.addAction(tr('Tabelle der Texte schreiben') + ' …', lambda: self.write_table())
@@ -1126,25 +1130,34 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(tr('Den Namen „{name}“ gibt es mehrfach', name=name), 8000)
 
     def write_constants(self, language: str):
+        lang = header.LANGUAGES[language]
+        self._write_for_programs(tr('Konstanten schreiben'), lang.title, lang.suffix, header.find, language, self.doc.write_constants)
+
+    def write_source(self, language: str):
+        title, suffix = source.LANGUAGES[language]
+        self._write_for_programs(tr('Quelltext schreiben'), title, suffix, source.find, language,
+                                 lambda path, lang: source.write(self.doc, path, lang))
+
+    def _write_for_programs(self, caption: str, title: str, suffix: str, find, language: str, write):
         """The numbers have to match the file, therefore save first."""
         if self.doc.modified or self.doc.untitled:
             B = QMessageBox.StandardButton
-            if QMessageBox.question(self, tr(APP_NAME), tr('Die Konstanten müssen zur gespeicherten Datei passen. Jetzt speichern?'),
+            if QMessageBox.question(self, tr(APP_NAME), tr('Die Ausgabe muss zur gespeicherten Datei passen. Jetzt speichern?'),
                                     B.Save | B.Cancel, B.Save) != B.Save or not self.save():
                 return
-        path, lang = self.doc.path, header.LANGUAGES[language]
+        path = self.doc.path
         fit = lambda s: s.upper() if path.suffix.isupper() else s
-        start = next((p for p, k in header.find(path).items() if k == language), path.with_suffix(fit(lang.suffix)))
-        name, _ = QFileDialog.getSaveFileName(self, tr('Konstanten schreiben'), str(start),
-                                              f'{tr(lang.title)} (*{lang.suffix} *{lang.suffix.upper()});;' + tr('Alle Dateien (*)'))
+        start = next((p for p, k in find(path).items() if k == language), path.with_suffix(fit(suffix)))
+        name, _ = QFileDialog.getSaveFileName(self, caption, str(start),
+                                              f'{tr(title)} (*{suffix} *{suffix.upper()});;' + tr('Alle Dateien (*)'))
         if not name:
             return
-        target = Path(name) if Path(name).suffix else Path(name).with_suffix(fit(lang.suffix))
+        target = Path(name) if Path(name).suffix else Path(name).with_suffix(fit(suffix))
         if target.resolve() == path.resolve():
             QMessageBox.critical(self, tr(APP_NAME), tr('Das ist die Resource-Datei selbst.'))
             return
         try:
-            problems = self.doc.write_constants(target, language)
+            problems = write(target, language)
         except OSError as e:
             QMessageBox.critical(self, tr(APP_NAME), tr('Speichern nicht möglich:\n{e}', e=e))
             return
@@ -1295,6 +1308,7 @@ class MainWindow(QMainWindow):
         self.a_save.setEnabled(self.doc is not None and (self.doc.modified or self.doc.untitled))
         self.new_menu.setEnabled(self.doc is not None)
         self.constants_menu.setEnabled(self.doc is not None)
+        self.source_menu.setEnabled(self.doc is not None)
         self.translate_menu.setEnabled(self.doc is not None)
         self.a_search.setEnabled(self.doc is not None)
         self.a_compare.setEnabled(self.doc is not None)

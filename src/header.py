@@ -146,18 +146,23 @@ def generate(names: dict, types: dict[tuple[int, int], int], title: str, languag
     return '\r\n'.join(lines + ['']), problems
 
 
-def find(rsc_path: Path) -> dict[Path, str]:
-    """The files next to the resource written by this program, with their languages."""
+def marked(rsc_path: Path, mark: str, languages) -> dict[Path, str]:
+    """Files with the name of the resource that carry the mark, with their languages."""
     out = {}
     try:
         for p in sorted(rsc_path.parent.iterdir()):
             if p.stem.lower() == rsc_path.stem.lower() and p.suffix and p != rsc_path and p.is_file():
                 with p.open('rb') as f:
-                    m = re.search(re.escape(MARK).encode() + rb'(?: \((\w+)\))?', f.read(400))
+                    m = re.search(re.escape(mark).encode() + rb'(?: \((\w+)\))?', f.read(400))
                 if m:
                     language = (m[1] or b'c').decode()         # version 0.6 only wrote C and did not say so
-                    if language in LANGUAGES:
+                    if language in languages:
                         out[p] = language
     except OSError:
         pass
     return out
+
+
+def find(rsc_path: Path) -> dict[Path, str]:
+    """The files next to the resource written by this program, with their languages."""
+    return marked(rsc_path, MARK, LANGUAGES)

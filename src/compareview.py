@@ -23,7 +23,7 @@ STATUS = {'changed': (N_('geändert'), '#e08a00'), 'new': (N_('nur hier'), '#2e9
 COUNTS = (('changed', N_('{n} geändert')), ('new', N_('{n} nur hier')), ('missing', N_('{n} nur dort')), ('same', N_('{n} gleich')))
 CATEGORIES = {'menu': N_('Menüs'), 'dialog': N_('Dialoge'), 'alert': N_('Alerts|Kategorie'), 'string': N_('Strings|Kategorie'),
               'icon': N_('Icons|Kategorie'), 'cicon': N_('Farb-Icons|Kategorie'), 'image': N_('Bitmaps|Kategorie'), 'cursor': N_('Mauszeiger')}
-IGNORE = (('text', N_('Texte')), ('place', N_('Lage und Größe')), ('look', N_('Aussehen')), ('name', N_('Namen')))
+IGNORE = (('text', N_('Texte')), ('place', N_('Lage und Größe')), ('look', N_('Aussehen')), ('name', N_('Namen')), ('note', N_('Kommentare')))
 
 
 class MarkedView(RenderedView):

@@ -231,6 +231,21 @@ Files written by the editor and lying next to the resource are renewed with ever
 left alone. Names a language does not allow, or that it cannot tell apart (Pascal and GFA-Basic ignore upper and lower
 case), are reported and only appear as comments.
 
+### Source code instead of an RSC file
+
+“File → Write as source code” writes the whole resource in a form that is built into the program, for example for an
+accessory without an RSC file beside it.
+
+| Language | File | How to use it |
+|---|---|---|
+| C (Pure C, AHCC, gcc with gemlib) | `.rsh` | include it in one module and call `name_rsc_init()` once |
+| Pascal | `.pas` | unit; call `name_init(wchar, hchar, width)` once |
+| Assembler | `.s` | tables `name_rsc_trees`, `_strings` and `_images`; `rsrc_obfix` for all objects before drawing |
+
+`name_rsc_tree[n]`, `name_rsc_string[n]` and `name_rsc_image[n]` (functions in Pascal) take the place of `rsrc_gaddr`. The
+numbers still come from the constants. Color icons are monochrome, because only `rsrc_load` converts them for the screen,
+and the program enters the addresses for `G_USERDEF`. The editor renews these files when saving, too.
+
 ### Comments
 
 Shift+F2 comments on the element selected in the tree, or on the object selected in a dialog, for example “only visible
@@ -333,6 +348,7 @@ Qt runs without a window, and the editor's settings are left untouched.
 | `src/objtree.py` | structure of object trees: add, delete, move, menus |
 | `src/namefiles.py` | brings name files up to date |
 | `src/header.py` | constants for C, Pascal, GFA-Basic and assembler |
+| `src/source.py` | resource as source code for C, Pascal and assembler |
 | `src/texteditors.py` | editors for strings, alerts and TEDINFOs |
 | `src/compare.py`, `src/compareview.py` | comparison of two resources |
 | `src/notepanel.py` | comments on elements and objects |
