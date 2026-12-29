@@ -222,6 +222,16 @@ Files written by the editor and lying next to the resource are renewed with ever
 left alone. Names a language does not allow, or that it cannot tell apart (Pascal and GFA-Basic ignore upper and lower
 case), are reported and only appear as comments.
 
+### Find and replace
+
+Ctrl+F opens the search below the editors. It covers texts, templates and names of the whole resource, including unsaved
+ones; `T3`, `T3.O14` and `S5` jump to the tree, object or string with that number. Return and the arrow keys go from hit
+to hit, and the editor shows the object.
+
+All checked texts are replaced, names are left alone. Menus adjust to the new lengths, and underlined keys are kept.
+Whatever would destroy an alert or a template is left out and reported. “Take back replacement” undoes the last
+replacement in all elements at once.
+
 ### Translating
 
 “File → Translate → Write table of texts” creates a CSV file with all texts of the resource, for LibreOffice Calc for
@@ -305,6 +315,7 @@ Qt runs without a window, and the editor's settings are left untouched.
 | `src/header.py` | constants for C, Pascal, GFA-Basic and assembler |
 | `src/texteditors.py` | editors for strings, alerts and TEDINFOs |
 | `src/compare.py`, `src/compareview.py` | comparison of two resources |
+| `src/search.py`, `src/searchpanel.py` | find and replace |
 | `src/translation.py`, `src/translationdialog.py` | table of texts for translations |
 | `src/views.py`, `src/theme.py` | overviews; icons, GEM font and drawing helpers |
 | `src/rsc.py` | parser for RSC and name files |

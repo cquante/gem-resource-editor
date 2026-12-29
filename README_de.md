@@ -229,6 +229,16 @@ Vom Editor geschriebene Dateien neben der Resource werden bei jedem Speichern er
 unberührt. Namen, die eine Sprache nicht erlaubt oder nicht unterscheiden kann (Pascal und GFA-Basic achten nicht auf
 Groß- und Kleinschreibung), meldet der Editor; sie stehen dann nur als Kommentar in der Datei.
 
+### Suchen und ersetzen
+
+Strg+F öffnet die Suche unter den Editoren. Sie durchsucht Texte, Schablonen und Namen der ganzen Resource, auch noch
+nicht gespeicherte; `T3`, `T3.O14` und `S5` springen zu Baum, Objekt oder String mit dieser Nummer. Eingabetaste und
+Pfeiltasten gehen von Treffer zu Treffer, der Editor zeigt jeweils das Objekt.
+
+Ersetzt wird in allen angehakten Texten, Namen bleiben unberührt. Menüs passen sich den neuen Längen an, unterstrichene
+Tasten bleiben erhalten. Was einen Alert oder eine Schablone zerstören würde, wird ausgelassen und gemeldet.
+„Ersetzung zurücknehmen“ macht die letzte Ersetzung in allen Elementen auf einmal rückgängig.
+
 ### Übersetzen
 
 „Datei → Übersetzen → Tabelle der Texte schreiben“ legt eine CSV-Datei mit allen Texten der Resource an, etwa für
@@ -312,6 +322,7 @@ Qt läuft ohne Fenster, und die Einstellungen des Editors bleiben unberührt.
 | `src/header.py` | Konstanten für C, Pascal, GFA-Basic und Assembler |
 | `src/texteditors.py` | Editoren für Strings, Alerts und TEDINFOs |
 | `src/compare.py`, `src/compareview.py` | Vergleich zweier Resourcen |
+| `src/search.py`, `src/searchpanel.py` | Suchen und Ersetzen |
 | `src/translation.py`, `src/translationdialog.py` | Tabelle der Texte für Übersetzungen |
 | `src/views.py`, `src/theme.py` | Übersichten; Symbole, GEM-Schrift und Zeichenhilfen |
 | `src/rsc.py` | Parser für RSC- und Namensdateien |

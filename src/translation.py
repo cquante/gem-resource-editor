@@ -353,7 +353,7 @@ def plan(doc: Document, rows: list[Row], menus: bool = True, repeat: bool = Fals
         shown = new
         if e.obj is not None:
             o = state.get(e.obj)
-            changes = _with_text(o, new)
+            changes = with_text(o, new)
             seen = extobj.look(o.type, o.ext_type, o.flags, o.state, o.text)
             now = replace(o, **changes)
             after = extobj.look(now.type, now.ext_type, now.flags, now.state, now.text)
@@ -386,7 +386,7 @@ def plan(doc: Document, rows: list[Row], menus: bool = True, repeat: bool = Fals
     return out
 
 
-def _with_text(o, new: bytes) -> dict:
+def with_text(o, new: bytes) -> dict:
     """The text and, for extended objects, the same key underlined as before, or another one."""
     seen = extobj.look(o.type, o.ext_type, o.flags, o.state, o.text)
     if seen is None or seen.under is None:

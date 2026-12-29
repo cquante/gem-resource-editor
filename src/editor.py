@@ -45,12 +45,13 @@ from i18n import N_, tr
 from imageeditor import IMAGE_FILTER, ImageEditor
 from objecteditor import IMAGE_OBJECTS, ObjectEditor, grow_objects
 from palettes import PALETTES
+from searchpanel import SearchPanel
 from texteditors import EDITORS, TextEditor
 from translationdialog import LanguagesDialog, TranslationDialog
 from views import KEY, CategoryView, ElementTree, ErrorView, FileOverview, GoneView, NameDelegate
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.23'
+VERSION = '0.24'
 TABLE_FILES = N_('Tabellen (*.csv *.CSV *.tsv *.txt);;Alle Dateien (*)')
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
@@ -103,6 +104,15 @@ class MainWindow(QMainWindow):
         self.tree_dock.setObjectName('tree')
         self.tree_dock.setWidget(self.tree)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.tree_dock)
+
+        self.search = SearchPanel()
+        self.search.chosen.connect(self._open_hit)
+        self.search.status.connect(lambda text: self.statusBar().showMessage(text, 12000))
+        self.search_dock = QDockWidget(tr('Suche'))
+        self.search_dock.setObjectName('search')
+        self.search_dock.setWidget(self.search)
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.search_dock)
+        self.search_dock.hide()
 
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
@@ -216,6 +226,7 @@ class MainWindow(QMainWindow):
         self.new_menu = m.addMenu(tr('Neues Element'))
         for kind, text in create.KINDS:
             self.new_menu.addAction(tr(text), lambda k=kind: self.create(k))
+        self.a_search = act(m, 'edit-find', N_('Suchen und ersetzen …'), self.start_search, QKeySequence.StandardKey.Find)
         self.a_rename = act(m, '', N_('Umbenennen'), self.rename_current, 'F2')
         self.a_clip_copy = act(m, 'edit-copy', N_('Element kopieren'), self.copy_to_clipboard, 'Ctrl+Shift+C')
         self.a_clip_paste = act(m, 'edit-paste', N_('Element einfügen'), self.paste_clipboard, 'Ctrl+Shift+V')
@@ -244,6 +255,7 @@ class MainWindow(QMainWindow):
         a.toggled.connect(self.set_threed)
         m.addSeparator()
         m.addAction(self.tree_dock.toggleViewAction())
+        m.addAction(self.search_dock.toggleViewAction())
         self.dock_actions = {}
         for key, title in DOCKS:
             a = m.addAction(tr(title))
@@ -315,6 +327,7 @@ class MainWindow(QMainWindow):
             self._drop_tab(1)
         self.doc = doc
         doc.listeners.append(self._changed)
+        self.search.set_doc(doc)
         self._build_tree()
         self.open_key(('file',))
         self._update_actions()
@@ -716,6 +729,7 @@ class MainWindow(QMainWindow):
         else:
             self._after_save()
         self._stale = True
+        self.search.changed()
         if self.tabs.currentIndex() == 0:
             self.show_overview()
         self._mark()
@@ -1171,6 +1185,23 @@ class MainWindow(QMainWindow):
             report += notes
         (QMessageBox.warning if failed else QMessageBox.information)(self, tr('Sprachdateien'), '\n'.join(report))
 
+    # ------------------------------------------------------------------ Search
+
+    def start_search(self):
+        self.search_dock.show()
+        self.search_dock.raise_()
+        self.search.start()
+
+    def _open_hit(self, el: Element, obj: int | None):
+        """Show a hit; the keyboard stays where it is, so that one can go on to the next."""
+        focus = QApplication.focusWidget()
+        self.open_key((el.kind, el.index))
+        w = self.tabs.currentWidget()
+        if obj is not None and isinstance(w, ObjectEditor) and not w.testing:
+            w.select(obj)
+        if focus is not None and self.search.isAncestorOf(focus):
+            focus.setFocus()
+
     # ------------------------------------------------------------------ Comparison
 
     def compare_dialog(self):
@@ -1217,6 +1248,7 @@ class MainWindow(QMainWindow):
         self.new_menu.setEnabled(self.doc is not None)
         self.constants_menu.setEnabled(self.doc is not None)
         self.translate_menu.setEnabled(self.doc is not None)
+        self.a_search.setEnabled(self.doc is not None)
         self.a_compare.setEnabled(self.doc is not None)
         self.a_rename.setEnabled(bool(el and not el.gone and el.state is not None))
         self.a_copy.setEnabled(bool(el and create.can_copy(el)))
