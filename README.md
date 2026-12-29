@@ -107,6 +107,10 @@ selection, or without one the whole element; Ctrl+V inserts pixels there, with u
 colors is the same. Other programs get a picture or text. The other way round, a picture from another program, pasted with an
 image category chosen, leads to the same dialog as dragging.
 
+Objects in dialogs can be copied (Ctrl+C), cut (Ctrl+X) and pasted (Ctrl+V) as well, with everything inside them, also
+several at once and into a dialog of another file. They go into the selected box, otherwise next to the selected object. In
+menus this works for single entries. Copied icons and bitmaps become objects showing them when pasted into a dialog.
+
 ### Pictures from other programs
 
 Drag a picture from the file manager or a web browser onto “Icons”, “Color icons” or “Bitmaps” in the tree, or into the
@@ -120,6 +124,11 @@ offers to create a color icon instead.
 
 Dropped onto a dialog, the picture becomes a new bitmap, icon or color icon, as chosen, and at once an object showing it,
 in the box under the mouse. For colored pictures, color icon is preselected. Undo in the dialog removes the object; the image stays in the tree and can be deleted there.
+
+A name for the constants is suggested from the file name, such as `OEL_KANNE` for “Öl-Kanne.png”; it can be changed or
+removed in the dialog. Bitmaps and mouse cursors carry it themselves. Icons and color icons have no number for programs in
+the RSC format, so the first object showing them gets it. Until then the editor remembers the name, but only while the file
+is open.
 
 It works the other way round, too: drag an image from the tree or the overview to a folder in the file manager, and it is
 saved there as a PNG file; dragging a category exports all of its images. In the overview, Ctrl + click selects several.

@@ -46,7 +46,7 @@ from texteditors import EDITORS, TextEditor
 from views import KEY, CategoryView, ElementTree, ErrorView, FileOverview, GoneView, NameDelegate
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.14'
+VERSION = '0.15'
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
               ('cursor', N_('Mauszeiger')))
@@ -531,6 +531,7 @@ class MainWindow(QMainWindow):
             if isinstance(el, TreeElement):
                 ed = ObjectEditor(self.doc, el, lambda: (self.screen_mode, self.pal, self.threed))
                 ed.opened.connect(self._open_item)
+                ed.pictures_wanted.connect(lambda: self.paste_pictures(ed))
             else:
                 ed = ImageEditor(self.doc, el, self.pal, self.screen_mode.aspect)
                 ed.resized.connect(lambda dw, dh: self._grow_objects(el, dw, dh))
@@ -778,12 +779,15 @@ class MainWindow(QMainWindow):
         return out
 
     def _adjusted(self, images: list[tuple[str, QImage]], kind: str, room: tuple[int, int] = (640, 400)):
-        """Show the dialog for each picture; yields (kind, state) for a new element. kind '': to be chosen; room: see default_size."""
+        """Show the dialog for each picture; yields (kind, state, name) for a new element. kind '': to be chosen; room: see default_size."""
         options, last = None, kind
         ways = [] if kind else [(k, text) for k, _, text in IMAGE_OBJECTS]
         if kind in ('icon', 'image') and any(imageimport.colorful(img) for _, img in images):
             ways = [(k, text) for k, text in create.KINDS if k in (kind, 'cicon')]           # these two know no colors
         for i, (name, img) in enumerate(images):
+            # only files have names worth keeping, not “clipboard” and the like
+            called = self.doc.free_name(Path(name).stem) if Path(name).suffix else ''
+
             def defaults(k: str, img=img) -> imageimport.Options:
                 size = imageimport.default_size('image' if k == 'cicon' and not kind else k, img, room)       # in a dialog as large as it is
                 return imageimport.default_options(img, *size, how=k, colors=16 if k == 'cicon' else 2,
@@ -809,25 +813,26 @@ class MainWindow(QMainWindow):
                     title, tr('Anlegen') if kind else tr('Einfügen|Anpassungsdialog'),
                     (16, 16) if kind == 'cursor' else None, ways,
                     kind == 'cicon' or bool(ways), len(images) - i - 1, defaults if ways else None,
-                    kind != 'image' or bool(ways))
+                    kind != 'image' or bool(ways), called, self.doc.name_limit)
                 if not dlg.exec():
                     return
                 options = dlg.options()
-                last = options.how
-            yield last, imageimport.new_state(last, img, options, self.pal)
+                last, called = options.how, dlg.name.text()
+            yield last, imageimport.new_state(last, img, options, self.pal), called
 
     def insert_images(self, kind: str, images: list[tuple[str, QImage]]):
         """New elements from pictures, each after a look at the result."""
-        for k, state in self._adjusted(images, kind):
-            el = self.doc.add(k, state)
+        for k, state, name in self._adjusted(images, kind):
+            el = self.doc.add(k, state, name)
             self.open_key((el.kind, el.index), keep=True)
 
     def place_images(self, ed: ObjectEditor, images: list[tuple[str, QImage]], at: tuple[int, int]):
         """New elements and at once objects showing them, one below the other."""
-        for kind, state in self._adjusted(images, '', ed.room_at(at)):
+        for kind, state, name in self._adjusted(images, '', ed.room_at(at)):
             if kind != 'image':                                # no room for a text nobody has entered
                 state = state.with_props(xicon=0, yicon=0, xtext=0, ytext=state.h, wtext=0, htext=0)
             el = self.doc.add(kind, state)
+            el.hint = name                                     # goes to the object
             ed.place_image(el, at)
             at = at[0], at[1] + state.h
 
@@ -935,6 +940,9 @@ class MainWindow(QMainWindow):
             self.open_key((new[0].kind, new[0].index) if len(new) == 1 else ('category', new[0].kind), keep=True)
             say(tr('„{name}“ eingefügt', name=new[0].title) if len(new) == 1 else tr('{n} Elemente eingefügt', n=len(new)))
             return
+        if found is not None and found.objects is not None:
+            say(tr('Objekte lassen sich nur in einen geöffneten Dialog oder ein Menü einfügen.'))
+            return
         img = QApplication.clipboard().image()
         files = imageimport.image_files(mime) if mime is not None else []
         if img.isNull() and not files:
@@ -948,6 +956,27 @@ class MainWindow(QMainWindow):
             say(self._why_no_import(kind))
         else:
             self.insert_images(kind, self._read_images(files) if files else [(tr('Zwischenablage'), img)])
+
+    def paste_pictures(self, ed: ObjectEditor):
+        """Ctrl+V in a dialog without objects on the clipboard: copied images or a picture from another program as new objects."""
+        say = lambda text: self.statusBar().showMessage(text, 8000)
+        mime = QApplication.clipboard().mimeData()
+        found, types = clip.from_mime(mime), {kind: typ for kind, typ, _ in IMAGE_OBJECTS}
+        if not ed.can_place():
+            say(tr('In der Zwischenablage ist nichts, was sich hier einfügen lässt.'))
+        elif found is not None and found.entries:
+            if any(e.kind not in types for e in found.entries):
+                say(tr('Ganze Dialoge und Texte lassen sich nur im Baum einfügen (Umschalt+Strg+V).'))
+                return
+            for el in clip.shared_images(self.doc, found):
+                ed.add_image(types[el.kind], el)
+        else:
+            img = QApplication.clipboard().image()
+            files = imageimport.image_files(mime) if mime is not None else []
+            if img.isNull() and not files:
+                say(tr('In der Zwischenablage ist nichts, was sich hier einfügen lässt.'))
+                return
+            self.place_images(ed, self._read_images(files) if files else [(tr('Zwischenablage'), img)], ed.middle())
 
     def _replacement(self, el: Element | None):
         """State on the clipboard that can take the place of the element's own, or None."""

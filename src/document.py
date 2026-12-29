@@ -240,6 +240,7 @@ class ImageElement(Element):
     name: str = ''                     # as a free image
     saved_name: str = ''
     object_name: str = ''              # name of an object showing it
+    hint: str = ''                     # name for the first object to show it, e.g. from the file it was made of
     nameable: bool = False             # is it a free image?
     error: str | None = None
     state: ImageState | None = None
@@ -253,7 +254,7 @@ class ImageElement(Element):
     def title(self) -> str:
         if self.name or self.object_name:
             return self.name or self.object_name
-        text = rsc.atari_decode(self.state.props.get('text', b'')).strip() if self.state else ''
+        text = self.hint or (rsc.atari_decode(self.state.props.get('text', b'')).strip() if self.state else '')
         n = f'{KIND_NAMES[self.kind]} {self.index}' if self.kind != 'cursor' else tr('Zeiger {n}', n=self.index)
         return f'{n} · {text}' if text else n
 
@@ -684,7 +685,8 @@ class Document:
         els.append(el)
 
     def add(self, kind: str, state, name: str = '', quiet: bool = False) -> Element:
-        """A new element; it is appended to the file when saving. quiet: the caller calls notify() after the last one."""
+        """A new element; it is appended to the file when saving. quiet: the caller calls notify() after the last one.
+        Icons have no names of their own; theirs goes to the first object showing them."""
         if isinstance(state, TreeState):
             tree = rsc.Tree(-1)
             el = TreeElement(kind, -1, tree, True, state=state)
@@ -700,6 +702,8 @@ class Document:
             self._append(el)
         if el.nameable:
             el.name = name
+        elif isinstance(el, ImageElement):
+            el.hint = name
         el.sync()
         self.relink()
         if not quiet:
@@ -859,6 +863,16 @@ class Document:
 
     def uses_of_name(self, name: str) -> int:
         return sum(n == name for n, _ in self.numbered_names()[0].values())
+
+    def free_name(self, text: str, own: Element | None = None) -> str:
+        """A name made from the text that nothing else in the file has. own: element whose hint does not count."""
+        taken = {n for n, _ in self.numbered_names()[0].values()} | {e.hint for e in self.images if e is not own and not e.gone}
+        base = name = header.name_from(text, self.name_limit)
+        n = 1
+        while name and name in taken:
+            n += 1
+            name = f'{base[:self.name_limit - len(str(n)) - 1]}_{n}'
+        return name
 
     def constants(self, language: str, title: str | None = None) -> tuple[str, list[str]]:
         """Constants for the file as it is after saving, and complaints about names. language: see header.LANGUAGES."""

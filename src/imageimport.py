@@ -22,6 +22,7 @@ from canvas import pix_image
 from document import ImageState, level_colors
 from i18n import N_, tr
 from pixels import BAYER, Pix, closed, distance, grown, nearest
+from views import NameEdit
 
 FITS = (('orig', N_('Originalgröße, Überstand abschneiden')), ('fit', N_('Ganz einpassen')),
         ('fill', N_('Füllen, Überstand abschneiden')), ('stretch', N_('Verzerren')))
@@ -262,12 +263,13 @@ class ImportDialog(QDialog):
 
     def __init__(self, parent: QWidget | None, img: QImage, options: Options, make: Callable[[Options], list[tuple[str, QImage]]],
                  title: str, accept: str, whole: tuple[int, int] | None = None, hows=(), depths: bool = False, rest: int = 0,
-                 defaults: Callable[[str], Options] | None = None, masked: bool = False):
+                 defaults: Callable[[str], Options] | None = None, masked: bool = False,
+                 name: str | None = None, limit: int = 16):
         """
         make: the result to be shown; whole: size of the image to insert into, or the only one possible;
         hows: ways to insert (key, text); depths: choose color levels; rest: number of pictures to follow;
         defaults: options to start from after another way was chosen;
-        masked: choose a mask, except for bitmaps.
+        masked: choose a mask, except for bitmaps; name: suggested name, None: none to be chosen; limit: room for it.
         """
         super().__init__(parent)
         self.img, self.make, self.whole, self._start = img, make, whole, options
@@ -283,6 +285,10 @@ class ImportDialog(QDialog):
         row.addSpacing(12)
         row.addLayout(form)
 
+        self.name = NameEdit()
+        if name is not None:
+            self.name.show_name(name, limit)
+            form.addRow(tr('Name'), self.name)
         self.how = self._combo(form, tr('Einfügen|Anpassungsdialog'), hows, options.how)
         if defaults:
             self.how.activated.connect(self._start_over)

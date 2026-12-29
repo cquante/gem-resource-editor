@@ -22,6 +22,7 @@ app = QApplication.instance() or QApplication(['test'])
 import clip  # noqa: E402
 import create  # noqa: E402
 import editor  # noqa: E402
+import objecteditor  # noqa: E402
 import rscbuild  # noqa: E402
 import writer  # noqa: E402
 from document import Document, Level  # noqa: E402
@@ -161,7 +162,7 @@ class Transfer(unittest.TestCase):
         self.assertTrue(clip.why_not(text))
 
 
-class Windows(unittest.TestCase):
+class TwoWindows(unittest.TestCase):
     def setUp(self):
         self.a, self.b = self.window(), self.window()
 
@@ -181,6 +182,8 @@ class Windows(unittest.TestCase):
             w.doc = None
             w.close()
 
+
+class Windows(TwoWindows):
     def test_keys_in_the_tree(self):
         self.a.activateWindow()
         self.a.open_key(('cicon', 0))
@@ -310,6 +313,165 @@ class Windows(unittest.TestCase):
         QApplication.clipboard().setMimeData(clip.mime(cursors.of_kind('cursor')[:1]))
         self.b.paste_clipboard()
         self.assertEqual(self.b.doc.of_kind('cursor'), [])
+
+
+class Objects(TwoWindows):
+    """Objects of dialogs and entries of menus."""
+
+    def dialog(self, w, kind='dialog'):
+        w.open_key((kind, 0 if kind == 'dialog' else 1), keep=True)
+        app.processEvents()
+        return w.tabs.currentWidget()
+
+    def press(self, ed, key):
+        ed.window().activateWindow()
+        ed.outline.setFocus()
+        app.processEvents()
+        QTest.keyClick(ed.outline, key, Qt.KeyboardModifier.ControlModifier)
+
+    def look(self, o):
+        return replace(o, obj=0, children=len(o.children), ref=o.ref and o.ref.state, flags=o.flags & ~0x20)
+
+    def test_every_type_to_an_empty_dialog(self):
+        a = self.dialog(self.a)
+        a.doc.edit(a.element, a.state.with_obj(1, name='TITLE').with_obj(2, name='FIELD'))
+        a.select_several(list(range(1, 9)))
+        self.press(a, Qt.Key.Key_C)
+        self.b._show(empty())
+        self.b.create('dialog')
+        b = self.b.tabs.currentWidget()
+        b.doc.edit(b.element, b.state.with_obj(0, w=60, h=30))
+        b.select(0)
+        before = b.state
+        self.press(b, Qt.Key.Key_V)
+        new = b.state.objects[2:]
+        self.assertEqual([self.look(o) for o in new], [self.look(a.state.get(n)) for n in range(1, 9)])
+        self.assertEqual(len(b.selection()), 8)
+        self.assertEqual([len(b.doc.of_kind(k)) for k in ('icon', 'cicon', 'image', 'ted')], [1, 1, 1, 2])
+        self.assertEqual({'TITLE', 'FIELD'}, {o.name for o in new if o.name})
+        again = reread(b.doc)
+        self.assertEqual([self.look(replace(o, name='')) for o in again.trees[0].state.objects[2:]], [self.look(replace(o, name='')) for o in new])
+        self.b.undo()                                                   # one step
+        self.assertEqual(b.state, before)
+        self.assertEqual(len(b.doc.of_kind('ted')), 0)
+
+    def test_box_with_contents_and_repetition(self):
+        a = self.dialog(self.a)
+        a.select(0)
+        a.add(objecteditor.new_object(20, a.doc))
+        box = a.current
+        a.add(objecteditor.new_object(28, a.doc))
+        a.select(box)
+        a.copy()
+        for n in range(1, 4):                                           # beside the box, not into it or its copy
+            a.paste()
+            self.assertEqual(len(a.state.get(0).children), 9 + n)
+            self.assertEqual(len(a.state.get(a.current).children), 1)
+        places = [a.geometry_of(c)[:2] for c in a.state.get(0).children[8:]]
+        self.assertEqual(len(set(places)), 4)
+        b = self.dialog(self.b)
+        b.select(0)
+        b.add(objecteditor.new_object(20, b.doc))
+        target = b.current
+        b.paste()                                                       # elsewhere the selected box is the target
+        self.assertEqual(b.state.parent(b.current), target)
+        self.assertTrue(b.geometry_of(b.current)[0] >= 0)
+        reread(b.doc)
+
+    def test_cut_into_another_box(self):
+        a = self.dialog(self.a)
+        a.doc.edit(a.element, a.state.with_obj(1, name='TITLE'))
+        a.select(0)
+        a.add(objecteditor.new_object(20, a.doc))
+        n = len(a.state.objects)
+        a.select(1)
+        self.press(a, Qt.Key.Key_X)
+        self.assertEqual(len(a.state.objects), n - 1)
+        a.select(n - 2)
+        self.press(a, Qt.Key.Key_V)
+        o = a.state.get(a.current)
+        self.assertEqual((o.name, o.text, a.state.parent(o.obj)), ('TITLE', b'Hallo Welt', n - 2))
+        a.copy()
+        a.paste()
+        self.assertEqual(a.state.get(a.current).name, '')               # taken
+
+    def test_from_several_boxes(self):
+        a = self.dialog(self.a)
+        a.select(0)
+        a.add(objecteditor.new_object(20, a.doc))
+        box = a.current
+        a.add(objecteditor.new_object(28, a.doc))
+        inner = a.current
+        a.select_several([1, inner])
+        gap = [p - q for p, q in zip(a._origin(inner), a._origin(1))]
+        a.copy()
+        b = self.dialog(self.b)
+        b.select(0)
+        b.paste()
+        x, y = b.selection()
+        self.assertEqual([p - q for p, q in zip(b._origin(y), b._origin(x))], gap)
+        self.assertNotEqual(box, inner)
+
+    def test_menus(self):
+        a = self.dialog(self.a, 'menu')
+        texts = lambda ed: [o.text for o in ed.state.objects if o.type == 28]
+        entry = next(o.obj for o in a.state.objects if o.text == b'  Info...')
+        line = next(o.obj for o in a.state.objects if o.text and o.text.startswith(b'---'))
+        a.select_several([entry, line])
+        a.copy()
+        b = self.dialog(self.b, 'menu')
+        b.select(next(o.obj for o in b.state.objects if o.text == b'  Open'))
+        self.press(b, Qt.Key.Key_V)
+        at = texts(b).index(b'  Open')
+        self.assertEqual([t.strip(b'-') for t in texts(b)[at:at + 4]], [b'  Open', b'  Info...', b'', b'  Quit'])
+        self.assertEqual(b.state.objects[-2].state & 8, 8)
+        self.assertEqual(len(b.menu().boxes), 2)
+        reread(b.doc)
+        d = self.dialog(self.a)                                         # into a dialog and back
+        d.select(0)
+        d.paste()
+        self.assertEqual(len(d.selection()), 2)
+        d.select(8)                                                     # a button is no menu entry
+        d.copy()
+        state = b.state
+        b.paste()
+        self.assertEqual(b.state, state)
+
+    def test_images_and_pictures(self):
+        icon = self.a.element(('icon', 0))
+        self.a.doc.edit(icon, icon.state.with_props(text=b'NEU'))
+        self.a.copy_to_clipboard([('icon', 0)])
+        b = self.dialog(self.b)
+        b.select(0)
+        for _ in range(2):
+            self.press(b, Qt.Key.Key_V)
+            o = b.state.get(b.current)
+            self.assertEqual((o.type, o.ref.state), (31, icon.state))
+        self.assertEqual(len(b.doc.of_kind('icon')), 2)                 # both show the same image
+        n = len(b.state.objects)
+        self.a.copy_to_clipboard([('dialog', 0)])
+        b.paste()
+        self.assertEqual(len(b.state.objects), n)
+        img = QImage(20, 20, QImage.Format.Format_ARGB32)
+        img.fill(QColor('red'))
+        QApplication.clipboard().setImage(img)
+        saved, ImportDialog.exec = ImportDialog.exec, lambda dlg: True
+        try:
+            b.paste()
+        finally:
+            ImportDialog.exec = saved
+        self.assertEqual(b.state.get(b.current).type, 33)
+
+    def test_wrong_place(self):
+        a = self.dialog(self.a)
+        a.select(1)
+        a.copy()
+        n = len(self.b.doc.elements)
+        self.b.paste_clipboard(('category', 'dialog'))
+        self.assertEqual((len(self.b.doc.elements), self.b.doc.modified), (n, False))
+        good = json.loads(bytes(QApplication.clipboard().mimeData().data(clip.MIME)))
+        for bad in (5, {}, {**good['objects'], 'at': ['string', 0]}, {**good['objects'], 'rsc': 'AAAA'}):
+            self.assertIsNone(clip.decode(json.dumps({**good, 'objects': bad}).encode()))
 
 
 class Processes(unittest.TestCase):

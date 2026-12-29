@@ -125,12 +125,12 @@ def move(state: TreeState, obj: int, parent: int, pos: int) -> TreeState:
     return out.with_obj(parent, children=tuple(siblings))
 
 
-def extract(state: TreeState, obj: int) -> list[ObjState]:
-    """Copy of a subtree as new objects without names, to be inserted elsewhere."""
+def extract(state: TreeState, obj: int, names: bool = False) -> list[ObjState]:
+    """Copy of a subtree as new objects, usually without names, to be inserted elsewhere."""
     order = state.subtree(obj)
     new = {old: i for i, old in enumerate(order)}
-    return [replace(state.get(n), obj=new[n], children=tuple(new[c] for c in state.get(n).children), name='',
-                    flags=state.get(n).flags & ~(rsc.INDIRECT | LASTOB), src=Source()) for n in order]
+    return [replace(state.get(n), obj=new[n], children=tuple(new[c] for c in state.get(n).children),
+                    name=state.get(n).name if names else '', flags=state.get(n).flags & ~(rsc.INDIRECT | LASTOB), src=Source()) for n in order]
 
 
 # --------------------------------------------------------------------------- Menus

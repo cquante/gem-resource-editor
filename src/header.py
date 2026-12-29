@@ -11,6 +11,7 @@ whenever the resource is saved. Files from elsewhere are never touched on their 
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from i18n import N_, tr
 
 MARK = 'Created by GEM-RSC-Editor'
 NAME = r'[A-Za-z_][A-Za-z0-9_]*'
+UMLAUTS = str.maketrans({'ä': 'ae', 'ö': 'oe', 'ü': 'ue', 'ß': 'ss', 'Ä': 'AE', 'Ö': 'OE', 'Ü': 'UE'})
 KINDS = {rsc.DEF_MENU: 'menu', rsc.DEF_DIALOG: 'form/dialog', rsc.DEF_ALERT: 'alert', rsc.DEF_STRING: 'free string',
          rsc.DEF_IMAGE: 'free image'}
 
@@ -73,6 +75,13 @@ LANGUAGES = {
 def _plain(text: str) -> str:
     """Names come from files; only what is safe inside every kind of comment may get there."""
     return re.sub(r'[^A-Za-z0-9_ .+-]', '?', text)
+
+
+def name_from(text: str, limit: int) -> str:
+    """A name for constants made from any text, such as a file name; empty if nothing usable is left."""
+    text = unicodedata.normalize('NFKD', unicodedata.normalize('NFC', text).translate(UMLAUTS))
+    text = re.sub(r'[^A-Z0-9]+', '_', ''.join(c for c in text if not unicodedata.combining(c)).upper()).strip('_')
+    return ('IMG_' + text if text[:1].isdigit() else text)[:limit].rstrip('_')
 
 
 def generate(names: dict, types: dict[tuple[int, int], int], title: str, language: str = 'c') -> tuple[str, list[str]]:

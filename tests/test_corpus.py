@@ -201,6 +201,18 @@ def check_clip(path: str) -> str:
                         same_state = create.fitting(a.state) == b.state
                     if not same_state:
                         return f'Zwischenablage: {a.title} verändert'
+            for tree in rnd.sample(source.trees, min(3, len(source.trees))) if not same else ():
+                s = tree.state
+                if clip.why_not(tree) or not s.objects or not s.get(0).children:
+                    continue
+                tops = s.get(0).children[:8]
+                found = clip.decode(clip.encode([], objects=clip.bundle(s, tops, [(s.get(n).x, s.get(n).y) for n in tops], (40, 20))))
+                if found is None:
+                    return 'Zwischenablage: Objekte nicht lesbar'
+                for n, sub in zip(tops, clip.paste_objects(target, found), strict=True):
+                    look = lambda o: (o.type, o.ext_type, o.state, o.x, o.y, o.w, o.h, o.spec, o.text, len(o.children))
+                    if [look(o) for o in sub] != [look(o) for o in objtree.extract(s, n)]:
+                        return f'Zwischenablage: Objekt {n} in {tree.title} verändert'
             if same:
                 target.verify(target.build())
     except WriteError as e:

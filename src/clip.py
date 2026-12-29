@@ -6,7 +6,8 @@ Elements on the clipboard, for this window or another one, with everything that 
 Every element travels in a small but complete resource file, so nothing the file format can hold
 gets lost: color levels, masks, images for “selected”, texts, colors, positions. JSON around it adds
 what a resource does not contain: names, and which kind an element is where only guessing would tell.
-Cutouts of the pixel editor travel as image values with their colors.
+Cutouts of the pixel editor travel as image values with their colors, objects of a dialog as the
+contents of a box around them.
 
 The clipboard is input from outside: whatever does not fit is treated as if it were not there.
 """
@@ -26,7 +27,8 @@ import header
 import rsc
 from document import Document, Element, ImageElement, ImageState, TextState, TreeElement, level_colors, read_state
 from i18n import tr
-from objtree import TreeState
+from objdraw import G_IBOX
+from objtree import ObjState, TreeState, extract, insert
 from pixels import Pix, convert
 
 MIME = 'application/x-gem-rsc-editor'
@@ -63,6 +65,7 @@ class Entry:
 class Clip:
     entries: list[Entry]
     pixels: Pixels | None = None
+    objects: Entry | None = None       # a tree whose root holds the copied objects
 
     def cutout(self, planes: int, mono: bool, pal) -> Pixels | None:
         """For the pixel editor: the copied pixels, or the image in the level that suits best."""
@@ -91,22 +94,33 @@ def why_not(el: Element) -> str:
 
 # --------------------------------------------------------------------------- Writing
 
-def _packed(el: Element) -> dict:
+def bundle(state: TreeState, objs: list[int], places: list[tuple[int, int]], size: tuple[int, int]) -> TreeState:
+    """The objects with everything below them in a box of their own. places: their stored positions in it; size: that of the box."""
+    out = TreeState((ObjState(0, G_IBOX, 0, 0, 0, 0, 0, *size, spec=0),))
+    for n, (x, y) in zip(objs, places):
+        new = extract(state, n, names=True)
+        out = insert(out, 0, [replace(new[0], x=x, y=y), *new[1:]])
+    return out
+
+
+def _packed(kind: str, state, name: str = '') -> dict:
     """An element in a resource of its own; writing many into a single one would take long."""
     small = Document('clip.rsc', create.empty_file(large=True))
-    new = _transfer(small, el, el.kind, el.state, {})
+    new = _transfer(small, kind, state, {})
     data = small.build()
     fresh = small.verify(data)
-    out = {'kind': el.kind, 'name': el.name, 'rsc': base64.b64encode(data).decode()}
-    if isinstance(el, TreeElement):
-        return {**out, 'at': ['tree', 0], 'objects': [o.name for o in el.state.objects]}
+    out = {'kind': kind, 'name': name, 'rsc': base64.b64encode(data).decode()}
+    if isinstance(state, TreeState):
+        return {**out, 'at': ['tree', 0], 'objects': [o.name for o in state.objects]}
     read = fresh.now[id(new)]
-    return {**out, 'at': [read.kind if isinstance(el, ImageElement) else 'string', read.index]}
+    return {**out, 'at': [read.kind if isinstance(state, ImageState) else 'string', read.index]}
 
 
-def encode(elements: list[Element], pixels: Pixels | None = None) -> bytes:
-    """Raises writer.WriteError if the elements do not fit into a resource."""
-    out: dict = {'version': VERSION, 'elements': [_packed(e) for e in elements]}
+def encode(elements: list[Element], pixels: Pixels | None = None, objects: TreeState | None = None) -> bytes:
+    """objects: see bundle(). Raises writer.WriteError if something does not fit into a resource."""
+    out: dict = {'version': VERSION, 'elements': [_packed(e.kind, e.state, e.name or getattr(e, 'object_name', '') or getattr(e, 'hint', '')) for e in elements]}
+    if objects is not None:
+        out['objects'] = _packed('dialog', objects)
     if pixels is not None:
         p = pixels.pix
         out['pixels'] = {'w': p.w, 'h': p.h, 'colors': pixels.colors, 'data': base64.b64encode(p.data).decode(),
@@ -114,13 +128,14 @@ def encode(elements: list[Element], pixels: Pixels | None = None) -> bytes:
     return json.dumps(out).encode()
 
 
-def mime(elements: list[Element], pixels: Pixels | None = None, image=None) -> QMimeData:
+def mime(elements: list[Element], pixels: Pixels | None = None, image=None, objects: TreeState | None = None) -> QMimeData:
     """image: what other programs get to see (QImage)."""
     out = QMimeData()
-    out.setData(MIME, encode(elements, pixels))
+    out.setData(MIME, encode(elements, pixels, objects))
     if image is not None:
         out.setImageData(image)
     texts = [rsc.to_edit(e.state.text) for e in elements if isinstance(e.state, TextState)]
+    texts += [rsc.to_edit(o.text) for o in (objects.objects if objects else ()) if o.text]
     if texts:
         out.setText('\n'.join(texts))
     return out
@@ -147,25 +162,30 @@ def _name(v) -> str:
 def _decode(d: dict) -> Clip | None:
     if d['version'] != VERSION:
         return None
-    entries = []
-    for e in d['elements']:
-        small = Document('clip.rsc', base64.b64decode(e['rsc'], validate=True))
-        kind, (table, index) = e['kind'], e['at']
-        if table == 'tree':
-            el = next(t for t in small.trees if t.index == index)
-        elif table == 'string':
-            el = next(t for t in small.all_texts if t.kind != 'ted' and t.index == index)
-        else:
-            el = next(i for i in small.images if (i.kind, i.index) == (table, index))
-        groups = {'tree': ('menu', 'dialog'), 'string': ('string', 'alert')}.get(
-            table, ('image', 'cursor') if table in ('image', 'cursor') else (table,))
-        if kind not in groups or why_not(el):
-            raise ValueError(kind)
-        if isinstance(el, ImageElement) and el.kind != kind:                        # only the kind was guessed wrong
-            el.state = read_state(el.items[0], kind)
-        entries.append(Entry(el, kind, _name(e['name']), [_name(n) for n in e.get('objects', ())]))
+    entries = [_entry(e) for e in d['elements']]
+    objects = _entry(d['objects']) if d.get('objects') else None
+    if objects and not (isinstance(objects.el.state, TreeState) and objects.el.state.get(0).children):
+        raise ValueError('objects')
     pixels = _pixels(d['pixels']) if d.get('pixels') else None
-    return Clip(entries, pixels) if entries or pixels else None
+    return Clip(entries, pixels, objects) if entries or pixels or objects else None
+
+
+def _entry(e: dict) -> Entry:
+    small = Document('clip.rsc', base64.b64decode(e['rsc'], validate=True))
+    kind, (table, index) = e['kind'], e['at']
+    if table == 'tree':
+        el = next(t for t in small.trees if t.index == index)
+    elif table == 'string':
+        el = next(t for t in small.all_texts if t.kind != 'ted' and t.index == index)
+    else:
+        el = next(i for i in small.images if (i.kind, i.index) == (table, index))
+    groups = {'tree': ('menu', 'dialog'), 'string': ('string', 'alert')}.get(
+        table, ('image', 'cursor') if table in ('image', 'cursor') else (table,))
+    if kind not in groups or why_not(el):
+        raise ValueError(kind)
+    if isinstance(el, ImageElement) and el.kind != kind:                        # only the kind was guessed wrong
+        el.state = read_state(el.items[0], kind)
+    return Entry(el, kind, _name(e['name']), [_name(n) for n in e.get('objects', ())])
 
 
 def _pixels(d: dict) -> Pixels:
@@ -178,23 +198,60 @@ def _pixels(d: dict) -> Pixels:
     return Pixels(Pix(w, h, data, mask), colors)
 
 
-def _transfer(doc: Document, el: Element, kind: str, state, images: dict[int, ImageElement], name: str = '') -> Element:
+def _shared(doc: Document, kind: str, state: ImageState) -> ImageElement:
+    """The image of the file that looks exactly like that, or a new one."""
+    state = create.fitting(state)
+    return next((e for e in doc.images if e.kind == kind and not e.gone and e.state == state), None) or doc.add(kind, state, quiet=True)
+
+
+def shared_images(doc: Document, clip: Clip) -> list[ImageElement]:
+    """The copied images, for objects to show them."""
+    out = []
+    for e in clip.entries:
+        name = _named(doc, e)[0]
+        el = _shared(doc, e.kind, e.el.state)
+        el.hint = el.hint or name
+        out.append(el)
+    return out
+
+
+def _adopted(doc: Document, state: TreeState, images: dict[int, ImageElement]) -> TreeState:
     """
-    Add an element of another file. A tree brings along its TEDINFOs and images; an image the
-    file already has is not added again. images: what has been brought along so far.
+    A tree of another file with TEDINFOs and images in this one; an image the file already has
+    is not added again. images: what has been brought along so far.
     """
     def image(old: ImageElement) -> ImageElement:
         if id(old) not in images:
             # what an object shows is a bitmap, even if it has the size of a mouse cursor
-            k, s = (old.kind, old.state) if old.kind != 'cursor' else ('image', read_state(old.items[0], 'image'))
-            s = create.fitting(s)
-            images[id(old)] = next((e for e in doc.images if e.kind == k and not e.gone and e.state == s), None) or doc.add(k, s, quiet=True)
+            images[id(old)] = _shared(doc, *((old.kind, old.state) if old.kind != 'cursor' else ('image', read_state(old.items[0], 'image'))))
         return images[id(old)]
 
+    ref = lambda r: None if r is None else image(r) if isinstance(r, ImageElement) else doc.new_ted(r.state)
+    return create.fresh_tree(state, lambda o: ref(o.ref))
+
+
+def _transfer(doc: Document, kind: str, state, images: dict[int, ImageElement], name: str = '') -> Element:
+    """Add an element of another file."""
     if isinstance(state, TreeState):
-        ref = lambda r: None if r is None else image(r) if isinstance(r, ImageElement) else doc.new_ted(r.state)
-        state = create.fresh_tree(state, lambda o: ref(o.ref))
+        state = _adopted(doc, state, images)
     return doc.add(kind, create.fitting(state), name, quiet=True)
+
+
+def _named(doc: Document, e: Entry) -> tuple[str, object]:
+    """Name and state of the entry; names only as far as the file does not have them yet."""
+    taken = {n for n, _ in doc.numbered_names()[0].values()}
+    free = lambda n: n if n and n not in taken and len(n) <= doc.name_limit else ''
+    state = e.el.state
+    if isinstance(state, TreeState):
+        names = e.objects + [''] * len(state.objects)
+        state = TreeState(tuple(replace(o, name=free(n)) for o, n in zip(state.objects, names)))
+    return free(e.name), state
+
+
+def paste_objects(doc: Document, clip: Clip) -> list[list[ObjState]]:
+    """The copied objects, each with everything below it, to be inserted into a tree of the file."""
+    state = _adopted(doc, _named(doc, clip.objects)[1], {})
+    return [extract(state, c, names=True) for c in state.get(0).children]
 
 
 def paste(doc: Document, clip: Clip) -> list[Element]:
@@ -202,13 +259,8 @@ def paste(doc: Document, clip: Clip) -> list[Element]:
     images: dict[int, ImageElement] = {}
     out = []
     for e in clip.entries:
-        taken = {n for n, _ in doc.numbered_names()[0].values()}
-        free = lambda n: n if n and n not in taken and len(n) <= doc.name_limit else ''
-        state = e.el.state
-        if isinstance(state, TreeState):
-            names = e.objects + [''] * len(state.objects)
-            state = TreeState(tuple(replace(o, name=free(n)) for o, n in zip(state.objects, names)))
-        out.append(_transfer(doc, e.el, e.kind, state, images, free(e.name)))
+        name, state = _named(doc, e)
+        out.append(_transfer(doc, e.kind, state, images, name))
     if out:
         doc.notify(out[-1])
     return out

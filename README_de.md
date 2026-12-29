@@ -111,6 +111,11 @@ Strg+C die Auswahl oder ohne Auswahl das ganze Element; Strg+V fügt dort Bildpu
 unveränderten Farbnummern. Andere Programme bekommen ein Bild oder Text. Umgekehrt führt ein Bild aus einem anderen
 Programm, bei gewählter Bildkategorie eingefügt, in denselben Dialog wie beim Ziehen.
 
+Objekte in Dialogen lassen sich ebenso kopieren (Strg+C), ausschneiden (Strg+X) und einfügen (Strg+V), mit ihrem ganzen
+Inhalt, auch mehrere zugleich und in einen Dialog einer anderen Datei. Sie kommen in den gewählten Kasten, sonst neben das
+gewählte Objekt. In Menüs gilt das für einzelne Einträge. Kopierte Icons und Bitmaps werden in einem Dialog zu Objekten,
+die sie zeigen.
+
 ### Bilder aus anderen Programmen
 
 Ein Bild aus der Dateiverwaltung oder dem Webbrowser, auf „Icons“, „Farb-Icons“ oder „Bitmaps“ im Baum oder in die
@@ -125,6 +130,11 @@ darauf hin und bietet an, stattdessen ein Farb-Icon anzulegen.
 Auf einen Dialog gezogen, wird das Bild je nach Wahl eine neue Bitmap, ein Icon oder ein Farb-Icon und gleich ein Objekt,
 das es zeigt, und zwar in dem Kasten unter der Maus. Für farbige Bilder ist Farb-Icon voreingestellt. Rückgängig im Dialog entfernt das Objekt; das Bild bleibt im Baum
 und lässt sich dort löschen.
+
+Aus dem Dateinamen wird ein Name für die Konstanten vorgeschlagen, etwa `OEL_KANNE` für „Öl-Kanne.png“; im Dialog lässt er
+sich ändern oder löschen. Bitmaps und Mauszeiger tragen ihn selbst. Icons und Farb-Icons haben im RSC-Format keine eigene
+Nummer für Programme, deshalb bekommt ihn das erste Objekt, das sie zeigt. Bis dahin merkt sich der Editor den Namen, aber
+nur, solange die Datei geöffnet ist.
 
 Umgekehrt geht es auch: Ein Bild aus dem Baum oder der Übersicht, in einen Ordner der Dateiverwaltung gezogen, wird dort
 als PNG-Datei gespeichert; eine ganze Kategorie exportiert alle ihre Bilder. In der Übersicht wählt Strg + Klick mehrere.

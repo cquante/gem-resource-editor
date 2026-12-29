@@ -816,4 +816,10 @@ EN = {
     'Zwischenablage': 'Clipboard',
     'Icons und Bitmaps sind in GEM immer einfarbig. Farben behält das Bild nur als Farb-Icon.': 'Icons and bitmaps are always monochrome in GEM. The picture only keeps its colors as a color icon.',
     'Dafür muss genau ein Bild oder Text derselben Art in der Zwischenablage liegen.': 'This needs exactly one image or text of the same kind on the clipboard.',
+    'Objekte, die sich nicht lesen lassen, können nicht kopiert werden.': 'Objects that cannot be read cannot be copied.',
+    '{n} Objekte kopiert': '{n} objects copied',
+    '{n} Objekte eingefügt': '{n} objects pasted',
+    'In ein Menü lassen sich nur Texte (G_STRING) einfügen.': 'Only texts (G_STRING) can be pasted into a menu.',
+    'Objekte lassen sich nur in einen geöffneten Dialog oder ein Menü einfügen.': 'Objects can only be pasted into an open dialog or menu.',
+    'Ganze Dialoge und Texte lassen sich nur im Baum einfügen (Umschalt+Strg+V).': 'Whole dialogs and texts can only be pasted into the tree (Shift+Ctrl+V).',
 }

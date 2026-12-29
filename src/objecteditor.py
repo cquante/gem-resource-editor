@@ -14,16 +14,18 @@ from dataclasses import replace
 
 from PyQt6.QtCore import QItemSelectionModel, QModelIndex, QPoint, QRect, Qt, pyqtSignal
 from PyQt6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPen
-from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
+from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
                              QMenu, QPushButton, QScrollArea, QSpinBox, QSplitter, QToolButton, QTreeWidget,
                              QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetAction)
 
+import clip
 import dialogs
 import objdraw
 import objinfo
 import palettes
 import rsc
 import theme
+import writer
 from document import Document, TedState, TreeElement
 from i18n import N_, tr
 from objtree import (Menu, ObjState, Source, TreeState, delete, extract, in_order, insert, is_menu, move, shape)
@@ -383,6 +385,7 @@ class ObjectEditor(QWidget):
     pinned = pyqtSignal()                 # first change: keep the tab
     status = pyqtSignal(str)
     opened = pyqtSignal(object)           # image or TEDINFO (element) to be edited
+    pictures_wanted = pyqtSignal()        # Ctrl+V, but the clipboard holds no objects
 
     def __init__(self, doc: Document, element: TreeElement, screen):
         """screen: function returning (screen mode, palette, 3D objects)."""
@@ -390,6 +393,7 @@ class ObjectEditor(QWidget):
         self.doc, self.element, self.screen = doc, element, screen
         self.current: int | None = None              # object number in the tree
         self._loading = False
+        self._known: tuple[bytes, list[Source]] = b'', []          # what was copied here, and its objects in this tree
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
@@ -443,7 +447,7 @@ class ObjectEditor(QWidget):
             w.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             w.customContextMenuRequested.connect(lambda pos, w=w: self._context_menu(w, pos))
         split = QSplitter(Qt.Orientation.Vertical)
-        split.addActions([*self.actions_, self.a_all])                        # shortcuts work here, not in the text fields beside it
+        split.addActions([*self.actions_, *self.clip_actions, self.a_all])                        # shortcuts work here, not in the text fields beside it
         split.addWidget(area)
         split.addWidget(self.outline)
         split.setSizes([520, 260])
@@ -485,6 +489,9 @@ class ObjectEditor(QWidget):
         self.a_up = action('go-up', tr('Weiter nach vorn in der Reihenfolge'), 'Ctrl+Up', lambda: self.shift(-1))
         self.a_down = action('go-down', tr('Weiter nach hinten in der Reihenfolge'), 'Ctrl+Down', lambda: self.shift(1))
         self.actions_ = [self.a_copy, self.a_delete, self.a_up, self.a_down]
+        self.clip_actions = [action('edit-cut', tr('Ausschneiden'), QKeySequence.StandardKey.Cut, self.cut),
+                             action('edit-copy', tr('Kopieren'), QKeySequence.StandardKey.Copy, self.copy),
+                             action('edit-paste', tr('Einfügen'), QKeySequence.StandardKey.Paste, self.paste)]
         self.a_all = action('edit-select', tr('Alles in diesem Kasten auswählen'), 'Ctrl+A', self.select_siblings)
         self.align_menu = QMenu(tr('Ausrichten'), self)
         self.align_actions: dict[str, QAction] = {}
@@ -1060,6 +1067,11 @@ class ObjectEditor(QWidget):
             up, down = n != siblings[0], n != siblings[-1]
         self.add_button.setEnabled(ok)
         self.a_order.setEnabled(ok and self.element.kind != 'menu')
+        take = state.get(n) is not None and not any(self._locked(c) for c in several) and (
+            self.element.kind != 'menu' or self.menu() is not None and all(self.menu().role(c)[0] == 'item' for c in several))
+        put = ok and (menu is None or menu.can_insert(n))
+        for a, on in zip(self.clip_actions, (take and remove, take, put)):
+            a.setEnabled(on)
         for a, on in zip(self.actions_, (copy, remove, up, down)):
             a.setEnabled(on)
         self.align_button.setEnabled(len(several) > 1)
@@ -1105,6 +1117,8 @@ class ObjectEditor(QWidget):
         m = QMenu(self)
         if self.add_button.isEnabled():
             m.addMenu(self.add_menu)
+        m.addActions(self.clip_actions)
+        m.addSeparator()
         m.addActions([*self.actions_, self.a_all])
         if self._others:
             m.addMenu(self.align_menu)
@@ -1136,12 +1150,103 @@ class ObjectEditor(QWidget):
             pos = state.get(parent).children.index(cur.obj) + 1
         self.restructure(insert(state, parent, [replace(new, x=x, y=y)], pos), new.src)
 
+    # ------------------------------------------------------------------ Clipboard
+
+    def copy(self) -> bool:
+        """The selected objects with everything below them, for this window or another one."""
+        order = self.state.subtree(0)
+        objs = sorted(self._topmost(self.selection()), key=order.index)
+        state, font = self.state, self.screen()[0].font
+        if any(state.get(n).broken != (None, None) for c in objs for n in state.subtree(c)):
+            self.status.emit(tr('Objekte, die sich nicht lesen lassen, können nicht kopiert werden.'))
+            return False
+        parents = {state.parent(n) for n in objs}
+        places = [(state.get(n).x, state.get(n).y) for n in objs]
+        box = state.get(parents.pop() if len(parents) == 1 else 0) or state.get(0)
+        if parents:                                            # from several boxes: as they lie on the screen
+            places = [(encode(x, font.width), encode(y, font.height)) for x, y in map(self._origin, objs)]
+        try:
+            mime = clip.mime([], objects=clip.bundle(state, objs, places, (box.w, box.h)))
+        except writer.WriteError as e:
+            self.status.emit(tr('Kopieren nicht möglich: {e}', e=e))
+            return False
+        QApplication.clipboard().setMimeData(mime)
+        self._known = bytes(mime.data(clip.MIME)), [state.get(n).src for n in objs]
+        self.status.emit(tr('{n} Objekte kopiert', n=len(objs)))
+        return True
+
+    def cut(self):
+        if self.copy():
+            self.delete()
+
+    def paste(self):
+        """
+        Into the selected box, otherwise next to the selected object. What has just been copied or
+        pasted here is not taken for the target: the copy goes beside it.
+        """
+        mime = QApplication.clipboard().mimeData()
+        found = clip.from_mime(mime)
+        if found is None or found.objects is None:
+            self.pictures_wanted.emit()
+            return
+        data = bytes(mime.data(clip.MIME))
+        if data != self._known[0]:
+            self._known = data, []
+        if self.element.kind == 'menu':
+            self._paste_entries(found)
+            return
+        state, cur = self.state, self.state.get(self.current) or self.state.get(0)
+        parent, pos = cur.obj, None
+        if cur.obj and (cur.type not in CONTAINERS or any(cur.src is s for s in self._known[1])):
+            parent = state.parent(cur.obj)
+            pos = state.get(parent).children.index(cur.obj) + 1
+        new = self._arranged(clip.paste_objects(self.doc, found), parent)
+        for i, sub in enumerate(new):
+            state = insert(state, parent, sub, None if pos is None else pos + i)
+        srcs = [sub[0].src for sub in new]
+        self._known[1].extend(srcs)
+        self.restructure(state, srcs[0], srcs[1:])
+        self.status.emit(tr('{n} Objekte eingefügt', n=len(new)))
+
+    def _arranged(self, new: list[list[ObjState]], parent: int) -> list[list[ObjState]]:
+        """Where they were, but not exactly on top of another object and, if there is room, inside the box."""
+        mode = self.screen()[0]
+        font, size = mode.font, lambda o: objinfo.pixels(o, mode.font.width, mode.font.height, mode.width)
+        there = {size(self.state.get(c))[:2] for c in self.state.get(parent).children}
+        rects = [size(sub[0]) for sub in new]
+        dx = dy = 0
+        while any((x + dx, y + dy) in there for x, y, _, _ in rects):
+            dx, dy = dx + font.width, dy + font.height
+        _, _, w, h = size(self.state.get(parent))
+        fit = lambda d, first, last, room: max(min(d, room - last), -first) if last + d > room or first + d < 0 else d
+        dx = fit(dx, min(r[0] for r in rects), max(r[0] + r[2] for r in rects), w)
+        dy = fit(dy, min(r[1] for r in rects), max(r[1] + r[3] for r in rects), h)
+        return [[replace(sub[0], x=encode(x + dx, font.width) if dx else sub[0].x, y=encode(y + dy, font.height) if dy else sub[0].y),
+                 *sub[1:]] for sub, (x, y, _, _) in zip(new, rects)]
+
+    def _paste_entries(self, found: clip.Clip):
+        """Texts become entries of the menu behind the selected one, which takes care of places and sizes."""
+        tops = found.objects.el.state
+        if any(tops.get(c).type != objdraw.G_STRING or tops.get(c).text is None for c in tops.get(0).children):
+            self.status.emit(tr('In ein Menü lassen sich nur Texte (G_STRING) einfügen.'))
+            return
+        state, at, srcs = self.state, self.state.get(self.current).src, []
+        for (o, *_) in clip.paste_objects(self.doc, found):
+            line = o.state & objdraw.DISABLED and not o.text.strip(b'-')
+            state, at = Menu(state).add_item(state.find(at), None if line else o.text)
+            n = state.find(at)
+            state = state.with_obj(n, state=o.state, name=o.name, ext_type=o.ext_type, flags=state.get(n).flags | o.flags)
+            srcs.append(at)
+        self.restructure(state, srcs[0])
+        self.status.emit(tr('{n} Objekte eingefügt', n=len(srcs)))
+
     def add_image(self, typ: int, el):
         self.add(self._image_object(typ, el))
 
     def _image_object(self, typ: int, el) -> ObjState:
         mode, (w, h) = self.screen()[0], el.state.extent()
-        return ObjState(0, typ, 0, 0, 0, 0, 0, encode_width(w, mode.font.width, mode.width), encode(h, mode.font.height), ref=el)
+        return ObjState(0, typ, 0, 0, 0, 0, 0, encode_width(w, mode.font.width, mode.width), encode(h, mode.font.height), ref=el,
+                        name=self.doc.free_name(el.hint, el) if el.hint and not el.users else '')
 
     def can_place(self) -> bool:
         return self.element.kind == 'dialog' and self.element.regular and self.state.get(0) is not None
@@ -1153,6 +1258,14 @@ class ObjectEditor(QWidget):
         while box and self.state.get(box).type not in CONTAINERS:
             box = self.parents[box]
         return box, self.canvas.rects[self.objects()[box].index]
+
+    def middle(self) -> tuple[int, int]:
+        """Pixel of the drawing in the middle of the selected box, or of the one around the selected object."""
+        box = self.current or 0
+        while box and self.state.get(box).type not in CONTAINERS:
+            box = self.parents[box]
+        x, y, w, h = self.canvas.rects[self.objects()[box].index]
+        return x + w // 2, y + h // 2
 
     def room_at(self, at: tuple[int, int]) -> tuple[int, int]:
         return self._box_at(at)[1][2:]

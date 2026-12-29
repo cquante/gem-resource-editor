@@ -16,6 +16,7 @@ app = QApplication.instance() or QApplication(['test'])
 
 import create  # noqa: E402
 import editor  # noqa: E402
+import header  # noqa: E402
 import imageexport  # noqa: E402
 import imageimport  # noqa: E402
 import objecteditor  # noqa: E402
@@ -372,6 +373,37 @@ class DragAndDrop(unittest.TestCase):
         self.w.place_images(ed, [('x', ramp(120, 100))], (4, 4))         # no colors to lose
         again = Document('again.rsc', self.w.doc.build())
         self.assertEqual([e.state for e in again.of_kind('cicon')], [e.state for e in self.w.doc.of_kind('cicon')])
+
+    def test_names_from_file_names(self):
+        name = lambda text: header.name_from(text, 16)
+        self.assertEqual([name(t) for t in ('Öl-Kanne (alt)', '3d.icon', 'café', '...', 'ein sehr langer Name', '日本')],
+                         ['OEL_KANNE_ALT', 'IMG_3D_ICON', 'CAFE', '', 'EIN_SEHR_LANGER', ''])
+        doc = self.w.doc
+        self.drop(self.files((20, 20)), self.at(('category', 'image')))
+        self.assertEqual(doc.of_kind('image')[-1].name, 'BILD0')
+        self.drop(self.files((20, 20)), self.at(('category', 'image')))
+        self.assertEqual(doc.of_kind('image')[-1].name, 'BILD0_2')       # names are unique
+        self.adjust = lambda dlg: dlg.name.setText('LOGO') or True
+        self.drop(self.files((20, 20)), self.at(('category', 'cicon')))
+        icon = doc.of_kind('cicon')[-1]
+        self.assertEqual((icon.name, icon.hint), ('', 'LOGO'))
+        self.assertIn('LOGO', icon.title)
+        self.w.open_key(('dialog', 0), keep=True)
+        ed = self.w.tabs.currentWidget()
+        for want in ('LOGO', ''):                                        # the first object showing it gets the name
+            ed.select(0)
+            ed.add_image(33, icon)
+            self.assertEqual(ed.state.get(ed.current).name, want)
+        self.adjust = lambda dlg: True
+        self.w.place_images(ed, [('Mein Bild.png', picture(20, 20)), ('Zwischenablage', picture(20, 20))], (40, 40))
+        self.assertEqual([o.name for o in ed.state.objects[-2:]], ['MEIN_BILD', ''])
+        self.adjust = lambda dlg: dlg.rest.setChecked(True) or True
+        self.drop(self.files((20, 20), (20, 20)), self.at(('category', 'image')))
+        self.assertEqual([e.name for e in doc.of_kind('image')[-2:]], ['BILD0_3', 'BILD1'])
+        self.assertTrue(self.w.save())
+        again = Document(doc.path)
+        self.assertEqual([e.name for e in again.of_kind('image')[-2:]], ['BILD0_3', 'BILD1'])
+        self.assertEqual([e.name for e in again.of_kind('dialog')[0].state.objects if e.name], ['LOGO', 'MEIN_BILD'])
 
     def test_objects_follow_the_image(self):
         self.w.open_key(('dialog', 0))
