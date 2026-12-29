@@ -7,6 +7,7 @@ import os
 import shutil
 import sys
 import tempfile
+import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -15,6 +16,18 @@ TMP = Path(tempfile.mkdtemp(prefix='gem-rsc-editor-tests-'))
 atexit.register(shutil.rmtree, TMP, True)
 os.environ.update(QT_QPA_PLATFORM='offscreen', GEM_RSC_LANG='de', XDG_CONFIG_HOME=str(TMP),
                   QT_LOGGING_RULES='default.warning=false')
+
+
+
+def _failed_in_a_slot(*error):
+    """Qt calls slots without a test around them; without this, some systems only print the error and the test passes."""
+    traceback.print_exception(*error)
+    sys.stderr.flush()
+    shutil.rmtree(TMP, True)
+    os._exit(1)
+
+
+sys.excepthook = _failed_in_a_slot
 
 import palettes  # noqa: E402
 import rscbuild  # noqa: E402

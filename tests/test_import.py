@@ -331,6 +331,7 @@ class DragAndDrop(unittest.TestCase):
         state = ed.state
         self.assertTrue(self.w.save())
         self.assertEqual(common.plain(Document(doc.path).of_kind('dialog')[0].state), common.plain(state))
+        self.adjust = lambda dlg: self.assertEqual(dlg.how.currentData(), 'cicon') or True
         self.drop(self.files((3000, 2000)), spot(100, 100))              # no larger than the dialog
         g = ed.geometry_of(ed.current)
         self.assertTrue(g[0] + g[2] <= root[2] and g[1] + g[3] <= root[3], g)
