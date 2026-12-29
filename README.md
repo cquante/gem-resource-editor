@@ -109,7 +109,8 @@ image category chosen, leads to the same dialog as dragging.
 
 Objects in dialogs can be copied (Ctrl+C), cut (Ctrl+X) and pasted (Ctrl+V) as well, with everything inside them, also
 several at once and into a dialog of another file. They go into the selected box, otherwise next to the selected object. In
-menus this works for single entries. Copied icons and bitmaps become objects showing them when pasted into a dialog.
+menus this works for entries and, with a title selected, for whole menus except the first one; those to the right move on.
+Copied icons and bitmaps become objects showing them when pasted into a dialog.
 
 ### Pictures from other programs
 

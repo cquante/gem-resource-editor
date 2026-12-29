@@ -112,9 +112,9 @@ unveränderten Farbnummern. Andere Programme bekommen ein Bild oder Text. Umgeke
 Programm, bei gewählter Bildkategorie eingefügt, in denselben Dialog wie beim Ziehen.
 
 Objekte in Dialogen lassen sich ebenso kopieren (Strg+C), ausschneiden (Strg+X) und einfügen (Strg+V), mit ihrem ganzen
-Inhalt, auch mehrere zugleich und in einen Dialog einer anderen Datei. Sie kommen in den gewählten Kasten, sonst neben das
-gewählte Objekt. In Menüs gilt das für einzelne Einträge. Kopierte Icons und Bitmaps werden in einem Dialog zu Objekten,
-die sie zeigen.
+Inhalt, auch mehrere zugleich und in einen Dialog einer anderen Datei. Sie kommen in den gewählten Kasten, sonst neben
+das gewählte Objekt. In Menüs gilt das für Einträge und, bei gewähltem Titel, für ganze Menüs außer dem ersten; die
+Menüs rechts davon rücken weiter. Kopierte Icons und Bitmaps werden in einem Dialog zu Objekten, die sie zeigen.
 
 ### Bilder aus anderen Programmen
 

@@ -437,6 +437,54 @@ class Objects(TwoWindows):
         b.paste()
         self.assertEqual(b.state, state)
 
+    def test_whole_menus(self):
+        a = self.dialog(self.a, 'menu')
+        title = lambda ed, text: next(o.obj for o in ed.state.objects if o.type == 32 and o.text == text)
+        names = lambda ed: [ed.state.get(n).text for n in ed.menu().titles]
+        inside = lambda ed, i: [ed.state.get(c).text for c in ed.state.get(ed.menu().boxes[i]).children]
+        a.doc.edit(a.element, a.state.with_obj(title(a, b' File '), name='TFILE'))
+        a.select(title(a, b' Desk '))                                   # belongs to the AES
+        self.assertFalse(a.clip_actions[1].isEnabled())
+        a.select(title(a, b' File '))
+        self.press(a, Qt.Key.Key_C)
+        b = self.dialog(self.b, 'menu')
+        b.add_title()                                                   # something to the right that has to move
+        b.select(title(b, b' Desk '))
+        before = b.state
+        x = b.state.get(b.menu().titles[1]).x, b.state.get(b.menu().boxes[1]).x
+        self.press(b, Qt.Key.Key_V)
+        self.assertEqual(names(b), [b' Desk ', b' File ', b' File ', b' Men\x81 '])
+        self.assertEqual(inside(b, 1), [b'  Open', b'  Quit'])
+        self.assertEqual(b.state.get(b.current).name, 'TFILE')
+        self.assertEqual((b.state.get(b.menu().titles[2]).x, b.state.get(b.menu().boxes[2]).x), (x[0] + 6, x[1] + 6))
+        self.assertEqual(b.state.get(b.menu().active.obj).w, before.get(b.menu().active.obj).w + 6)
+        self.assertEqual([o.obj for o in b.state.objects], b.state.subtree(0))
+        reread(b.doc)
+        self.b.undo()
+        self.assertEqual(b.state, before)
+        b.select_several([title(b, b' File '), title(b, ' Menü '.encode('cp437'))])
+        b.copy()                                                        # two at once
+        a.select(a.menu().boxes[1])
+        a.paste()
+        self.assertEqual(names(a), [b' Desk ', b' File ', b' File ', b' Men\x81 '])
+        a.select(a.menu().titles[1])
+        self.press(a, Qt.Key.Key_X)
+        self.assertEqual(len(a.menu().titles), len(a.menu().boxes))
+        self.assertEqual(names(a), [b' Desk ', b' File ', b' Men\x81 '])
+        d = self.dialog(self.a)                                         # in a dialog only the box, for a pop-up
+        d.select(0)
+        d.paste()
+        self.assertEqual((d.state.get(d.current).type, len(d.selection()), len(d.state.get(d.current).children)), (20, 1, 2))
+        reread(a.doc)
+
+    def test_wide_menu_stays_on_the_screen(self):
+        a = self.dialog(self.a, 'menu')
+        a.doc.edit(a.element, a.state.with_obj(a.menu().boxes[1], w=78))
+        a.select(a.menu().titles[1])
+        a.copy()
+        a.paste()
+        self.assertEqual(a.state.get(a.menu().boxes[2]).x & 0xFF, 2)
+
     def test_images_and_pictures(self):
         icon = self.a.element(('icon', 0))
         self.a.doc.edit(icon, icon.state.with_props(text=b'NEU'))

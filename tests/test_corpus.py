@@ -201,6 +201,28 @@ def check_clip(path: str) -> str:
                         same_state = create.fitting(a.state) == b.state
                     if not same_state:
                         return f'Zwischenablage: {a.title} verändert'
+            for tree in source.of_kind('menu')[:2] if not same else ():
+                if clip.why_not(tree) or not objtree.is_menu(tree.state):
+                    continue
+                menu = objtree.Menu(tree.state)
+                whole = menu.whole(menu.titles[1:])
+                if not whole:
+                    continue
+                i = rnd.choice(whole)
+                objs = [menu.titles[i], menu.boxes[i]]
+                found = clip.decode(clip.encode([], objects=clip.bundle(tree.state, objs, [(0, 0)] * 2, (80, 25))))
+                bar = create.create(target, 'menu')
+                (title,), box = clip.paste_objects(target, found)
+                state, src = objtree.Menu(bar.state).add_menu(None, title, box)
+                target.edit(bar, state)
+                new = objtree.Menu(state)
+                texts = lambda s, n: [s.get(k).text for k in s.subtree(n)]
+                if not objtree.is_menu(state) or [texts(state, new.titles[-1]), texts(state, new.boxes[-1])] != [
+                        texts(tree.state, n) for n in objs] or state.find(src) != new.titles[-1]:
+                    return f'Zwischenablage: Menü {i} in {tree.title} verändert'
+                one = Document('x.rsc', create.empty_file(large=True))
+                clip.paste(one, clip.decode(clip.encode([bar])))
+                one.verify(one.build())
             for tree in rnd.sample(source.trees, min(3, len(source.trees))) if not same else ():
                 s = tree.state
                 if clip.why_not(tree) or not s.objects or not s.get(0).children:

@@ -1067,9 +1067,9 @@ class ObjectEditor(QWidget):
             up, down = n != siblings[0], n != siblings[-1]
         self.add_button.setEnabled(ok)
         self.a_order.setEnabled(ok and self.element.kind != 'menu')
-        take = state.get(n) is not None and not any(self._locked(c) for c in several) and (
-            self.element.kind != 'menu' or self.menu() is not None and all(self.menu().role(c)[0] == 'item' for c in several))
-        put = ok and (menu is None or menu.can_insert(n))
+        taken = self._copied()
+        take = bool(taken) and not any(self._locked(c) for c in taken)
+        put = ok
         for a, on in zip(self.clip_actions, (take and remove, take, put)):
             a.setEnabled(on)
         for a, on in zip(self.actions_, (copy, remove, up, down)):
@@ -1152,18 +1152,33 @@ class ObjectEditor(QWidget):
 
     # ------------------------------------------------------------------ Clipboard
 
+    def _copied(self) -> list[int]:
+        """What copying takes: the selected objects, of a menu entries or titles together with their boxes."""
+        order, objs = self.state.subtree(0) if self.state.get(0) else [], self._topmost(self.selection())
+        if self.element.kind == 'menu':
+            menu = self.menu()
+            if menu is None:
+                return []
+            whole = menu.whole(objs)
+            if whole:
+                return [n for i in whole for n in (menu.titles[i], menu.boxes[i])]
+            if any(menu.role(n)[0] != 'item' for n in objs):
+                return []
+        return sorted(objs, key=order.index)
+
     def copy(self) -> bool:
         """The selected objects with everything below them, for this window or another one."""
-        order = self.state.subtree(0)
-        objs = sorted(self._topmost(self.selection()), key=order.index)
-        state, font = self.state, self.screen()[0].font
+        objs, state, font = self._copied(), self.state, self.screen()[0].font
+        if not objs:
+            return False
+        menus = self.menu().whole(objs) if self.element.kind == 'menu' else []
         if any(state.get(n).broken != (None, None) for c in objs for n in state.subtree(c)):
             self.status.emit(tr('Objekte, die sich nicht lesen lassen, können nicht kopiert werden.'))
             return False
         parents = {state.parent(n) for n in objs}
         places = [(state.get(n).x, state.get(n).y) for n in objs]
         box = state.get(parents.pop() if len(parents) == 1 else 0) or state.get(0)
-        if parents:                                            # from several boxes: as they lie on the screen
+        if parents and not menus:                              # from several boxes: as they lie on the screen
             places = [(encode(x, font.width), encode(y, font.height)) for x, y in map(self._origin, objs)]
         try:
             mime = clip.mime([], objects=clip.bundle(state, objs, places, (box.w, box.h)))
@@ -1172,7 +1187,7 @@ class ObjectEditor(QWidget):
             return False
         QApplication.clipboard().setMimeData(mime)
         self._known = bytes(mime.data(clip.MIME)), [state.get(n).src for n in objs]
-        self.status.emit(tr('{n} Objekte kopiert', n=len(objs)))
+        self.status.emit(tr('{n} Menüs kopiert', n=len(menus)) if menus else tr('{n} Objekte kopiert', n=len(objs)))
         return True
 
     def cut(self):
@@ -1193,14 +1208,15 @@ class ObjectEditor(QWidget):
         if data != self._known[0]:
             self._known = data, []
         if self.element.kind == 'menu':
-            self._paste_entries(found)
+            (self._paste_menus if self._menus(found) else self._paste_entries)(found)
             return
         state, cur = self.state, self.state.get(self.current) or self.state.get(0)
         parent, pos = cur.obj, None
         if cur.obj and (cur.type not in CONTAINERS or any(cur.src is s for s in self._known[1])):
             parent = state.parent(cur.obj)
             pos = state.get(parent).children.index(cur.obj) + 1
-        new = self._arranged(clip.paste_objects(self.doc, found), parent)
+        new = clip.paste_objects(self.doc, found)
+        new = self._arranged(new[1::2] if self._menus(found) else new, parent)          # of menus the boxes, for pop-ups
         for i, sub in enumerate(new):
             state = insert(state, parent, sub, None if pos is None else pos + i)
         srcs = [sub[0].src for sub in new]
@@ -1224,9 +1240,31 @@ class ObjectEditor(QWidget):
         return [[replace(sub[0], x=encode(x + dx, font.width) if dx else sub[0].x, y=encode(y + dy, font.height) if dy else sub[0].y),
                  *sub[1:]] for sub, (x, y, _, _) in zip(new, rects)]
 
+    @staticmethod
+    def _menus(found: clip.Clip) -> bool:
+        """Are the copied objects whole menus, titles and boxes in turns?"""
+        state = found.objects.el.state
+        tops = [state.get(c) for c in state.get(0).children]
+        return len(tops) % 2 == 0 and all(a.type == objdraw.G_TITLE and a.text is not None and not a.children and b.type in CONTAINERS
+                                          for a, b in zip(tops[::2], tops[1::2]))
+
+    def _paste_menus(self, found: clip.Clip):
+        """Behind the menu of the selected object, or as the last ones; the menus after them make room."""
+        new = clip.paste_objects(self.doc, found)
+        state, at = self.state, self.state.get(self.current).src if self.state.get(self.current) else None
+        srcs = []
+        for (title, *_), box in zip(new[::2], new[1::2]):
+            state, at = Menu(state).add_menu(state.find(at) if at else None, title, box)
+            srcs.append(at)
+        self.restructure(state, srcs[0], srcs[1:])
+        self.status.emit(tr('{n} Menüs eingefügt', n=len(srcs)))
+
     def _paste_entries(self, found: clip.Clip):
         """Texts become entries of the menu behind the selected one, which takes care of places and sizes."""
         tops = found.objects.el.state
+        if not self.menu().can_insert(self.current):
+            self.status.emit(tr('Zum Einfügen einen Eintrag oder Titel wählen; das erste Menü gehört dem AES.'))
+            return
         if any(tops.get(c).type != objdraw.G_STRING or tops.get(c).text is None for c in tops.get(0).children):
             self.status.emit(tr('In ein Menü lassen sich nur Texte (G_STRING) einfügen.'))
             return

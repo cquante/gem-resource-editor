@@ -162,6 +162,12 @@ class Menu:
                 return 'item', i
         return '', -1
 
+    def whole(self, objs: list[int]) -> list[int]:
+        """Numbers of the menus if the objects are titles or boxes only, without the first menu; otherwise empty."""
+        roles = [self.role(n) for n in objs]
+        ok = all(kind in ('title', 'box') and 0 < i < min(len(self.titles), len(self.boxes)) for kind, i in roles)
+        return sorted({i for _, i in roles}) if ok else []
+
     # The first menu belongs to the AES: menu_fixup() expects “About”, a separator and the
     # slots for the accessories there, addressed by number.
 
@@ -196,20 +202,29 @@ class Menu:
 
     def add_title(self, obj: int, title: bytes, item: bytes) -> tuple[TreeState, Source]:
         """New menu behind the one `obj` belongs to."""
-        i = self.role(obj)[1]
-        last = min(len(self.titles), len(self.boxes)) - 1
-        i = last if i < 0 else min(i, last)
-        state = self.state
-        last, box = state.get(self.titles[i]), state.get(self.boxes[i])
-        w = len(title)
-        new = replace(last, obj=0, x=chars(last.x, last.w & 0xFF), w=w, text=title, name='', src=Source(),
-                      flags=last.flags & ~(rsc.INDIRECT | LASTOB), children=())
-        new_box = replace(box, obj=0, x=chars(box.x, last.w & 0xFF), w=max(12, len(item) + 1), h=1, name='', src=Source(),
-                          flags=box.flags & ~(rsc.INDIRECT | LASTOB), children=(1,))
-        entry = ObjState(1, G_STRING, 0, 0, 0, 0, 0, new_box.w, 1, text=item)
-        state = self._shift(state, i + 1, w)
+        last, box = (self.state.get(n[self._behind(obj)]) for n in (self.titles, self.boxes))
+        new = replace(last, w=len(title), text=title, name='', src=Source(), flags=last.flags & ~rsc.INDIRECT)
+        w = max(12, len(item) + 1)
+        new_box = replace(box, obj=0, w=w, h=1, name='', src=Source(), flags=box.flags & ~(rsc.INDIRECT | LASTOB), children=(1,))
+        return self.add_menu(obj, new, [new_box, ObjState(1, G_STRING, 0, 0, 0, 0, 0, w, 1, text=item)])
+
+    def _behind(self, obj: int | None) -> int:
+        """Number of the menu `obj` belongs to, otherwise of the last one."""
+        i, last = self.role(obj)[1], min(len(self.titles), len(self.boxes)) - 1
+        return last if i < 0 else min(i, last)
+
+    def add_menu(self, obj: int | None, title: ObjState, box: list[ObjState]) -> tuple[TreeState, Source]:
+        """Insert a title and its box (with everything inside, numbers from 0) behind the menu `obj` belongs to."""
+        i, state = self._behind(obj), self.state
+        last, old = state.get(self.titles[i]), state.get(self.boxes[i])
+        new = replace(title, obj=0, x=chars(last.x, last.w & 0xFF), y=last.y, h=last.h, flags=title.flags & ~LASTOB, children=())
+        x = chars(old.x, last.w & 0xFF)
+        room = (self.holder.w & 0xFF) - (box[0].w & 0xFF)
+        if x & 0xFF > room:                                    # a wide box must not leave the screen
+            x = chars(x, max(0, room) - (x & 0xFF))
+        state = self._shift(state, i + 1, title.w & 0xFF)
         state = insert(state, self.active.obj, [new], self.active.children.index(last.obj) + 1)
-        state = insert(state, self.holder.obj, [new_box, entry], i + 1)
+        state = insert(state, self.holder.obj, [replace(box[0], x=x, y=old.y), *box[1:]], i + 1)
         return in_order(state), new.src
 
     def _shift(self, state: TreeState, first: int, w: int) -> TreeState:

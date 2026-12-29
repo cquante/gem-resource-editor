@@ -822,4 +822,7 @@ EN = {
     'In ein Menü lassen sich nur Texte (G_STRING) einfügen.': 'Only texts (G_STRING) can be pasted into a menu.',
     'Objekte lassen sich nur in einen geöffneten Dialog oder ein Menü einfügen.': 'Objects can only be pasted into an open dialog or menu.',
     'Ganze Dialoge und Texte lassen sich nur im Baum einfügen (Umschalt+Strg+V).': 'Whole dialogs and texts can only be pasted into the tree (Shift+Ctrl+V).',
+    '{n} Menüs kopiert': '{n} menus copied',
+    '{n} Menüs eingefügt': '{n} menus pasted',
+    'Zum Einfügen einen Eintrag oder Titel wählen; das erste Menü gehört dem AES.': 'Select an entry or title to paste; the first menu belongs to the AES.',
 }
