@@ -25,12 +25,13 @@ import objdraw
 import objinfo
 import palettes
 import rsc
+import templates
 import theme
 import trial
 import writer
 from document import Document, TedState, TreeElement
 from i18n import N_, tr
-from objtree import (Menu, ObjState, Source, TreeState, delete, extract, in_order, insert, is_menu, move, shape)
+from objtree import (Menu, ObjState, Source, TreeState, align_keys, delete, extract, in_order, insert, is_menu, move, shape)
 from texteditors import CharMap, GemLineEdit
 from views import KEY, NameEdit, RenderedView
 
@@ -76,7 +77,7 @@ def new_object(kind: int, doc: Document) -> ObjState:
         22: lambda: dict(ref=ted(text), w=len(text) + 2),
         20: lambda: dict(spec=0x00011100, w=12, h=4),
         25: lambda: dict(spec=0x00001100, w=12, h=4),
-        27: lambda: dict(spec=ord('X') << 24 | 0x00011100, w=2),
+        27: lambda: dict(spec=ord('X') << 24 | 0x00FF1100, w=2)          # with the line inside there is no room for the character,
     }[kind]()
     return replace(o, **changes)
 
@@ -556,6 +557,8 @@ class ObjectEditor(QWidget):
         self.a_fit.triggered.connect(self.fit_to_image)
         self.a_order = QAction(tr('Nach Baumreihenfolge neu nummerieren'), self)
         self.a_order.triggered.connect(lambda: self.restructure(in_order(self.state)))
+        self.a_keys = action('format-justify-right', tr('Tastenkürzel ausrichten'), None, self.align_keys)
+        self.a_keys.setToolTip(tr('Setzt alle Tastenkürzel der Menüs rechtsbündig untereinander'))
         self.add_button = QToolButton()
         self.add_button.setIcon(theme.icon('list-add'))
         self.add_button.setToolTip(tr('Objekt hinzufügen'))
@@ -572,6 +575,10 @@ class ObjectEditor(QWidget):
         self.align_button.setMenu(self.align_menu)
         self.align_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         bar.addWidget(self.align_button)
+        if self.element.kind == 'menu':
+            b = QToolButton()
+            b.setDefaultAction(self.a_keys)
+            bar.addWidget(b)
         bar.addSpacing(8)
 
     def refresh_icons(self):
@@ -1217,6 +1224,7 @@ class ObjectEditor(QWidget):
             remove = copy = not self._locked(n)
             up, down = n != siblings[0], n != siblings[-1]
         self.add_button.setEnabled(ok)
+        self.a_keys.setEnabled(not self.testing and self.menu() is not None)
         self.a_order.setEnabled(ok and self.element.kind != 'menu')
         taken = self._copied()
         take = bool(taken) and not self.testing and not any(self._locked(c) for c in taken)
@@ -1256,6 +1264,9 @@ class ObjectEditor(QWidget):
             if f.key == 'd-key':
                 sub.addSeparator()
             sub.addAction(tr(f.title), lambda f=f: self.add(new_extended(f, self.doc)))
+        sub = m.addMenu(tr('Bausteine'))
+        for key, text in templates.BLOCKS:
+            sub.addAction(tr(text), lambda k=key: self.add_block(k))
         m.addSeparator()
         for kind, typ, text in IMAGE_OBJECTS:
             images = [e for e in self.doc.of_kind(kind) if e.state is not None and not e.gone]
@@ -1281,9 +1292,8 @@ class ObjectEditor(QWidget):
         if any(self._extent(n) for n in self.selection()):
             self.a_fit.setEnabled(self._fitted() != self.state)
             m.addAction(self.a_fit)
-        if self.element.kind != 'menu':
-            m.addSeparator()
-            m.addAction(self.a_order)
+        m.addSeparator()
+        m.addAction(self.a_keys if self.element.kind == 'menu' else self.a_order)
         m.exec((widget.viewport() if widget is self.outline else widget).mapToGlobal(pos))
 
     def restructure(self, state: TreeState, select: Source | None = None, others: list[Source] = []):
@@ -1305,6 +1315,20 @@ class ObjectEditor(QWidget):
             x, y = cur.x, cur.y & 0xFF00 | min(255, (cur.y & 0xFF) + max(1, cur.h & 0xFF))
             pos = state.get(parent).children.index(cur.obj) + 1
         self.restructure(insert(state, parent, [replace(new, x=x, y=y)], pos), new.src)
+
+    def add_block(self, key: str):
+        """A group of objects that belong together, below what is in the selected box or the dialog."""
+        cur = self.state.get(self.current) or self.state.get(0)
+        at = cur.obj if cur.type in CONTAINERS or not cur.obj else self.state.parent(cur.obj)
+        state, parent, new = templates.place(self.state, at, *templates.block(self.doc, key))
+        for sub in new:
+            state = insert(state, parent, sub)
+        self.restructure(state, new[0][0].src, [sub[0].src for sub in new[1:]])
+
+    def align_keys(self):
+        state, count = align_keys(self.state)
+        self._store(state)
+        self.status.emit(tr('{n} Tastenkürzel ausgerichtet', n=count) if count else tr('Die Tastenkürzel stehen schon untereinander'))
 
     # ------------------------------------------------------------------ Clipboard
 

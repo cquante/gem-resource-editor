@@ -35,6 +35,7 @@ import imageimport
 import objdraw
 import objinfo
 import rsc
+import templates
 import theme
 import translation
 import writer
@@ -52,7 +53,7 @@ from translationdialog import LanguagesDialog, TranslationDialog
 from views import KEY, CategoryView, ElementTree, ErrorView, FileOverview, GoneView, NameDelegate
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.25'
+VERSION = '0.26'
 TABLE_FILES = N_('Tabellen (*.csv *.CSV *.tsv *.txt);;Alle Dateien (*)')
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
@@ -136,6 +137,8 @@ class MainWindow(QMainWindow):
         self.category_view = CategoryView()
         self.category_view.wanted.connect(lambda: self.create(self.where[1]))
         self.category_view.tiles.dragged.connect(lambda keys: self.drag_out(self.category_view.tiles, keys))
+        self.template_menu = QMenu(self)
+        self._fill_templates(self.template_menu)
         self._clipboard_keys(self.category_view.tiles)
         self._clipboard_keys(self.category_view.table)
         self.category_view.opened.connect(lambda k: self.open_key(k, keep=True))
@@ -234,7 +237,10 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         self.new_menu = m.addMenu(tr('Neues Element'))
         for kind, text in create.KINDS:
-            self.new_menu.addAction(tr(text), lambda k=kind: self.create(k))
+            if kind == 'dialog':
+                self._fill_templates(self.new_menu.addMenu(tr(text)))
+            else:
+                self.new_menu.addAction(tr(text), lambda k=kind: self.create(k))
         self.a_search = act(m, 'edit-find', N_('Suchen und ersetzen …'), self.start_search, QKeySequence.StandardKey.Find)
         self.a_rename = act(m, '', N_('Umbenennen'), self.rename_current, 'F2')
         self.a_note = act(m, '', N_('Kommentieren'), self.comment_current, 'Shift+F2')
@@ -463,7 +469,10 @@ class MainWindow(QMainWindow):
             m.addAction(tr('Speichern'), self.save).setEnabled(self.doc.modified or self.doc.untitled)
         kinds = dict(create.KINDS)
         if key[0] == 'category' and key[1] in kinds:
-            m.addAction(self._new_text(key[1]), lambda: self.create(key[1]))
+            if key[1] == 'dialog':
+                self._fill_templates(m.addMenu(self._new_text('dialog')))
+            else:
+                m.addAction(self._new_text(key[1]), lambda: self.create(key[1]))
         if key[0] == 'category' and key[1] in IMAGE_KINDS:
             m.addAction(tr('Aus Bilddatei …'), lambda: self.import_images(key[1])).setEnabled(not self._why_no_import(key[1]))
         if key[0] in PICTURE_KINDS or key[0] == 'category' and key[1] in PICTURE_KINDS:
@@ -691,6 +700,7 @@ class MainWindow(QMainWindow):
         view.new_button.setVisible(cat in dict(create.KINDS))
         if cat in dict(create.KINDS):
             view.new_button.setText(self._new_text(cat))
+            view.new_button.setMenu(self.template_menu if cat == 'dialog' else None)
         mark = lambda e: '● ' if e.modified else ''
         if cat in IMAGE_KINDS:
             tiles = []
@@ -800,9 +810,15 @@ class MainWindow(QMainWindow):
     def _new_text(self, kind: str) -> str:
         return tr('Neu: {kind}', kind=tr(dict(create.KINDS)[kind]))
 
-    def create(self, kind: str):
+    def _fill_templates(self, m: QMenu):
+        for i, (key, text) in enumerate(templates.DIALOGS):
+            m.addAction(tr(text), lambda k=key: self.create('dialog', k))
+            if not i:
+                m.addSeparator()
+
+    def create(self, kind: str, template: str = 'empty'):
         if self.doc is not None:
-            el = create.create(self.doc, kind)
+            el = create.create(self.doc, kind, template)
             self.open_key((el.kind, el.index), keep=True)
 
     def _why_no_import(self, kind: str) -> str:

@@ -66,6 +66,10 @@ verloren geht, auch der Rückgängig-Verlauf bleibt. Geänderte Knoten tragen de
 „Datei → Neu …“ beginnt eine leere Resource. Neue Elemente entstehen über „Bearbeiten → Neues Element“, den Knopf in der
 Übersicht einer Kategorie oder das Kontextmenü im Baum; dort lässt sich auch duplizieren und löschen (Entf).
 
+Für Dialoge gibt es Vorlagen: Meldung mit OK und Abbruch, Eingabefelder, Auswahl mit Radioknöpfen, Liste mit Rollbalken,
+Fortschrittsanzeige und „Über das Programm“. Sie bestehen nur aus Objekttypen des ursprünglichen AES und funktionieren
+daher unter jedem TOS.
+
 Löschen merkt den Knoten nur vor: Er ist durchgestrichen und lässt sich bis zum Speichern wiederherstellen. Bilder, die
 noch ein Objekt zeigt, lassen sich nicht löschen. TEDINFOs kommen und gehen mit ihren Objekten. Was auf einen gelöschten
 Baum, String oder ein gelöschtes Bild folgt, rückt eine Nummer auf; Namen in Namensdateien wandern mit, wie unter
@@ -174,6 +178,11 @@ Die Knöpfe über der Zeichnung (oder das Kontextmenü) fügen Objekte hinzu, du
 und ändern ihre Reihenfolge (Strg+Hoch, Strg+Runter). In der Liste eines Dialogs lassen sie sich auch in einen anderen
 Kasten ziehen; auf dem Bildschirm bleiben sie dabei an ihrem Platz. In Menüs kommen Einträge, Trennlinien und ganze
 Menüs hinzu, Kästen und Positionen passen sich an. Das erste Menü gehört dem AES und behält seinen Aufbau.
+
+„Hinzufügen → Bausteine“ setzt mehrere zusammengehörige Objekte auf einmal unter den Inhalt des Dialogs, etwa OK und
+Abbruch oder eine Liste mit Rollbalken; der Dialog wächst bei Bedarf. In Menüs setzt „Tastenkürzel ausrichten“ alle
+Kürzel rechtsbündig untereinander und verbreitert Kästen, die dafür zu schmal sind. Als Kürzel gilt, was nach `^`, dem
+Pfeil für Shift oder dem Zeichen für Alternate steht, oder etwas Kurzes nach mindestens zwei Leerzeichen.
 
 Programme sprechen Objekte über ihre Nummer an. In Dialogen kommen neue Objekte deshalb ans Ende, und nur Löschen oder
 Neunummerieren auf Wunsch ändert bestehende Nummern. Menüs sind immer der Reihe nach nummeriert. Der Editor meldet, wie
@@ -326,6 +335,7 @@ Qt läuft ohne Fenster, und die Einstellungen des Editors bleiben unberührt.
 | `src/extobj.py` | erweiterte Objekte von MagiC und MyDial |
 | `src/imageimport.py` | Umwandlung von Bildern aus anderen Programmen, Anpassungsdialog |
 | `src/clip.py` | Elemente in der Zwischenablage |
+| `src/templates.py` | Vorlagen für Dialoge und Bausteine |
 | `src/create.py` | leere Dateien, neue und kopierte Elemente |
 | `src/objtree.py` | Aufbau der Objektbäume: Anlegen, Löschen, Umordnen, Menüs |
 | `src/namefiles.py` | hält Namensdateien aktuell |

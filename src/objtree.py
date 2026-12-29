@@ -328,17 +328,54 @@ def fit_menu(old: TreeState, new: TreeState) -> TreeState:
         for c, (label, _, keys) in lined.items():
             gap = width - (box.w & 0xFF) + edge - len(label) - len(keys)
             state = state.with_obj(c, text=label + b' ' * max(1, gap) + keys)
-        for c in items:
-            o = state.get(c)
-            if o.w & 0xFF == box.w & 0xFF:
-                line = o.text and not o.text.strip(b'-')
-                state = state.with_obj(c, w=o.w & 0xFF00 | width, **({'text': b'-' * width} if line and len(o.text) >= box.w & 0xFF else {}))
-        state = state.with_obj(b, w=box.w & 0xFF00 | width)
-    for b in before.boxes:                                     # what fitted on the screen still has to
+        state = _widened(state, b, width)
+    return _on_screen(old, state)
+
+
+def _widened(state: TreeState, obj: int, width: int) -> TreeState:
+    """A box of the menu with the entries and separators that fill it."""
+    box = state.get(obj)
+    for c in box.children:
+        o = state.get(c)
+        if o.w & 0xFF == box.w & 0xFF:
+            line = o.text and not o.text.strip(b'-')
+            state = state.with_obj(c, w=o.w & 0xFF00 | width, **({'text': b'-' * width} if line and len(o.text) >= box.w & 0xFF else {}))
+    return state.with_obj(obj, w=box.w & 0xFF00 | width)
+
+
+def _on_screen(old: TreeState, state: TreeState) -> TreeState:
+    """Boxes that fitted on the screen still have to."""
+    before = Menu(old)
+    for b in before.boxes:
         was, now, room = old.get(b), state.get(b), before.holder.w & 0xFF
         if (was.x & 0xFF) + (was.w & 0xFF) <= room < (now.x & 0xFF) + (now.w & 0xFF):
             state = state.with_obj(b, x=chars(now.x, max(0, room - (now.w & 0xFF)) - (now.x & 0xFF)))
     return state
+
+
+def align_keys(old: TreeState) -> tuple[TreeState, int]:
+    """
+    All keys of a menu bar in line, one character away from the right edge of their box; boxes grow where
+    they are too narrow. What is in line there already is left alone, and so are entries of several lines,
+    as ORCS has them for its languages. Also returns how many entries have changed.
+    """
+    state, count = old, 0
+    for b in Menu(old).boxes:
+        box = old.get(b)
+        keys = {c: k for c in box.children if b'\n' not in (old.get(c).text or b'') and (k := shortcut(old.get(c).text))}
+        if not keys:
+            continue
+        left = {c: old.get(c).x & 0xFF for c in keys}
+        edges = {left[c] + sum(map(len, k)) for c, k in keys.items()}
+        width = max(box.w & 0xFF, *(left[c] + len(label) + min(2, len(gap)) + len(key) + 1 for c, (label, gap, key) in keys.items()))
+        if width > 255 or len(edges) == 1 and 0 <= (box.w & 0xFF) - max(edges) <= 2:
+            continue
+        for c, (label, _, key) in keys.items():
+            text = label + b' ' * (width - 1 - left[c] - len(label) - len(key)) + key
+            count += text != old.get(c).text
+            state = state.with_obj(c, text=text)
+        state = _widened(state, b, width) if width != box.w & 0xFF else state
+    return _on_screen(old, state), count
 
 
 def is_menu(state: TreeState) -> bool:

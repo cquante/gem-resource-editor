@@ -64,6 +64,10 @@ undo history stays. Changed nodes are marked with a dot ●. “Save” brings t
 “File → New …” starts an empty resource. New elements are added with “Edit → New element”, the button in the overview of a
 category or the context menu of the tree, which also duplicates and deletes (Del).
 
+There are templates for dialogs: message with OK and Cancel, input fields, choice with radio buttons, list with scroll
+bar, progress display and “About the program”. They only consist of object types of the original AES and therefore work
+under any TOS.
+
 Deleting only marks the node: it is crossed out and can be restored until the file is saved. Images that an object still
 shows cannot be deleted. TEDINFOs come and go with their objects. Whatever follows a deleted tree, string or image moves up
 by one number; names in name files are carried along as described under “Dialogs and menus”.
@@ -168,6 +172,11 @@ The buttons above the drawing (or the context menu) add, duplicate (Ctrl+D) and 
 order (Ctrl+Up, Ctrl+Down). In the list of a dialog, objects can also be dragged into another box; they stay in place
 on the screen. In menus, entries, separators and whole menus are added, and boxes and positions adjust themselves. The
 first menu belongs to the AES and keeps its structure.
+
+“Add → Blocks” puts several objects that belong together below the contents of the dialog, such as OK and Cancel or a
+list with scroll bar; the dialog grows if necessary. In menus, “Align keys” lines up all keys at the right edge and widens
+boxes that are too narrow for that. A key is what follows `^`, the arrow for Shift or the character for Alternate, or
+something short after at least two spaces.
 
 Programs address objects by number. In dialogs new objects are therefore appended at the end, and only deleting or
 renumbering on request changes existing numbers. Menus are always numbered in order. The editor reports how many
@@ -319,6 +328,7 @@ Qt runs without a window, and the editor's settings are left untouched.
 | `src/extobj.py` | extended objects of MagiC and MyDial |
 | `src/imageimport.py` | conversion of pictures from other programs, adjustment dialog |
 | `src/clip.py` | elements on the clipboard |
+| `src/templates.py` | templates for dialogs, and blocks |
 | `src/create.py` | empty files, new and copied elements |
 | `src/objtree.py` | structure of object trees: add, delete, move, menus |
 | `src/namefiles.py` | brings name files up to date |

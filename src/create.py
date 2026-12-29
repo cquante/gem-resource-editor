@@ -8,9 +8,10 @@ import struct
 from dataclasses import replace
 
 import rsc
+import templates
 from document import Document, ImageElement, ImageState, Level, TextElement, TextState, TreeElement
 from i18n import N_, tr
-from objdraw import (DEFAULT, DISABLED, EXIT, G_BOX, G_BUTTON, G_IBOX, G_STRING, G_TITLE, LASTOB, OUTLINED, SELECTABLE)
+from objdraw import DISABLED, G_BOX, G_IBOX, G_STRING, G_TITLE, LASTOB
 from objtree import ObjState, Source, TreeState
 from writer import TEXT_SIZE
 
@@ -24,12 +25,6 @@ def empty_file(large: bool = False) -> bytes:
     """A resource in the standard format of the Atari without any contents. large: with room for more than 64 KB."""
     head, layout, start = (72, '>HH17I', (3, 0)) if large else (36, '>18H', (0,))
     return struct.pack(layout, *start, *[head] * 9, *[0] * 7, head)
-
-
-def _dialog() -> TreeState:
-    return TreeState((
-        ObjState(0, G_BOX, 0, 0, OUTLINED, 0, 0, 40, 10, spec=0x00021100, children=(1,)),
-        ObjState(1, G_BUTTON, 0, SELECTABLE | DEFAULT | EXIT | LASTOB, 0, 30, 8, 8, 1, text=b'OK')))
 
 
 def _menu() -> TreeState:
@@ -80,8 +75,9 @@ def image_state(kind: str, w: int = SIZE, h: int = SIZE, depths: tuple[int, ...]
     return ImageState(kind, w, h, (Level(1, blank, blank, mono=True), *(Level(d, blank, blank) for d in depths)), props)
 
 
-def create(doc: Document, kind: str) -> ImageElement | TextElement | TreeElement:
-    state = {'dialog': _dialog, 'menu': _menu,
+def create(doc: Document, kind: str, template: str = 'empty') -> ImageElement | TextElement | TreeElement:
+    """template: see templates.DIALOGS."""
+    state = {'dialog': lambda: templates.dialog(doc, template), 'menu': _menu,
              'string': lambda: TextState(rsc.from_edit(tr('Neuer Text'))),
              'alert': lambda: TextState(rsc.from_edit(f'[1][{tr("Neuer Text")}][  OK  ]'))}.get(kind, lambda: image_state(kind))()
     return doc.add(kind, state)
