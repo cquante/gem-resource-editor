@@ -23,6 +23,7 @@ import objinfo
 import palettes
 import rsc
 import theme
+import trial
 from document import Document, TedState, TextElement, TextState
 from fonts import FONT_8X16
 from i18n import N_, tr
@@ -381,6 +382,25 @@ class AlertEditor(TextEditor):
         self.view.status.connect(self.status)
         self.view.clicked.connect(lambda _: None)
         self.body.addWidget(self.view)
+        self.test_view = trial.TrialView()
+        self.test_view.happened.connect(self._happened)
+        self.test_view.hide()
+        self.body.addWidget(self.test_view)
+        row = QHBoxLayout()
+        self.test_button = trial.test_button(self)
+        self.test_button.toggled.connect(self._test)
+        row.addWidget(self.test_button)
+        self.default = QComboBox()
+        self.default.setToolTip(tr('Erster Parameter von form_alert(): welcher Knopf auf die Eingabetaste hört'))
+        for n in range(alerts.MAX_BUTNUM + 1):
+            self.default.addItem(tr('Eingabetaste: Knopf {n}', n=n) if n else tr('Eingabetaste: keiner'), n)
+        self.default.setCurrentIndex(1)
+        self.default.currentIndexChanged.connect(lambda _: self._test(True))
+        self.default.hide()
+        row.addWidget(self.default)
+        self.test_result = QLabel()
+        row.addWidget(self.test_result, 1)
+        self.body.addLayout(row)
         self.form = QWidget()
         form = QFormLayout(self.form)
         form.setContentsMargins(0, 0, 0, 0)
@@ -411,6 +431,27 @@ class AlertEditor(TextEditor):
         self.raw.textEdited.connect(self._raw)
         raw_form.addRow(tr('Alert-String'), self.raw)
         self.body.addLayout(raw_form)
+
+    def _test(self, on: bool):
+        """Operate the alert in place of the preview."""
+        parts = split_alert(self.state.text)
+        on = on and parts is not None
+        for w, shown in ((self.view, parts is not None and not on), (self.test_view, on), (self.default, on)):
+            w.setVisible(shown)
+        self.test_result.setText('')
+        if on:
+            mode, pal, threed = self.screen()
+            self.test_view.start(trial.alert(self.state.text, mode, threed, self.default.currentData()), pal)
+            if self.test_button.hasFocus() or self.default.hasFocus() or self.focusWidget() is None:
+                self.test_view.setFocus()
+        else:
+            self.test_view.start(None)
+
+    def _happened(self, r: trial.Result):
+        buttons = alerts.parse(self.state.text).buttons
+        n = r.obj - len(self.test_view.trial.objs) + len(buttons)                 # they are the last objects
+        self.test_result.setText(tr('Neben den Alert geklickt: Das AES gibt nur einen Ton aus.') if r.kind == 'beep' else
+                                 tr('form_alert() liefert {n}: „{text}“', n=n + 1, text=rsc.to_edit(buttons[n])))
 
     def _structure(self, *_):
         parts = split_alert(self.state.text)
@@ -445,7 +486,8 @@ class AlertEditor(TextEditor):
         self.raw.show_text(rsc.to_edit(raw))
         parts = split_alert(raw)
         self.form.setEnabled(parts is not None)
-        self.view.setVisible(parts is not None)
+        self.test_button.setEnabled(parts is not None)
+        self._test(self.test_button.isChecked())
         if parts is None:
             self.show_notes([tr('Der String hat nicht mehr den Aufbau [Symbol][Zeilen][Knöpfe].')])
             return

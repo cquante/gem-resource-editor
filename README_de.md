@@ -180,6 +180,17 @@ Neunummerieren auf Wunsch ändert bestehende Nummern. Menüs sind immer der Reih
 viele Objekte betroffen sind. Beim Speichern führt er die Namen in HRD-, DEF-, RSD-, DFN- und RSO-Dateien nach (mit
 `.bak`-Kopie). RSM-Dateien passt er nicht an.
 
+### Ausprobieren
+
+„Testen“ (F5) in einem Dialog, Menü oder Alert lässt ihn bedienen wie auf dem Atari, ganz ohne Emulator. Knöpfe, Radioknöpfe
+und Eingabefelder reagieren, Tab und die Pfeiltasten wechseln das Feld, die Eingabetaste löst den Default-Knopf aus, Esc
+leert das Feld. Menüs klappen unter der Maus auf. Eine Zeile über dem Dialog meldet, was das Programm erfahren würde, etwa mit welchem
+Objekt `form_do()` endet; der nächste Klick oder Tastendruck setzt den Test fort. Bei Alerts lässt sich der Default-Knopf wählen.
+
+Der Test richtet sich nach dem Verhalten von EmuTOS, auch bei den erlaubten Zeichen in Eingabefeldern. An der Resource
+ändert er nichts. Vom Programm gezeichnete Objekte (`G_USERDEF`) bleiben Platzhalter, das erste Menü erscheint wie ohne
+Accessories, und Untermenüs öffnen sich nicht.
+
 ### Namen und Konstanten
 
 F2 benennt das im Baum gewählte Element oder das in einem Dialog gewählte Objekt (rechts, „Name“). Bilder und TEDINFOs
@@ -236,6 +247,7 @@ Qt läuft ohne Fenster, und die Einstellungen des Editors bleiben unberührt.
 | `src/imageeditor.py`, `src/canvas.py`, `src/pixels.py` | Pixeleditor, Zeichenfläche, Rechenschritte |
 | `src/objecteditor.py` | Editor für Dialoge und Menüs |
 | `src/imageexport.py` | PNG-Dateien und Ziehen aus dem Fenster heraus |
+| `src/trial.py` | Ausprobieren von Dialogen, Menüs und Alerts |
 | `src/imageimport.py` | Umwandlung von Bildern aus anderen Programmen, Anpassungsdialog |
 | `src/clip.py` | Elemente in der Zwischenablage |
 | `src/create.py` | leere Dateien, neue und kopierte Elemente |

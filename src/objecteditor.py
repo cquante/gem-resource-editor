@@ -15,7 +15,7 @@ from dataclasses import replace
 from PyQt6.QtCore import QItemSelectionModel, QModelIndex, QPoint, QRect, Qt, pyqtSignal
 from PyQt6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPen
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
-                             QMenu, QPushButton, QScrollArea, QSpinBox, QSplitter, QToolButton, QTreeWidget,
+                             QMenu, QPushButton, QScrollArea, QSpinBox, QSplitter, QStackedWidget, QToolButton, QTreeWidget,
                              QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetAction)
 
 import clip
@@ -25,6 +25,7 @@ import objinfo
 import palettes
 import rsc
 import theme
+import trial
 import writer
 from document import Document, TedState, TreeElement
 from i18n import N_, tr
@@ -417,6 +418,9 @@ class ObjectEditor(QWidget):
         self.zoom_box.setToolTip(tr('Vergrößerung'))
         self.zoom_box.activated.connect(lambda _: self.draw())
         bar.addWidget(self.zoom_box)
+        self.test_button = trial.test_button(self)
+        self.test_button.toggled.connect(self._test)
+        bar.addWidget(self.test_button)
         lay.addLayout(bar)
 
         self.canvas = ObjectCanvas()
@@ -452,7 +456,24 @@ class ObjectEditor(QWidget):
         split.addWidget(self.outline)
         split.setSizes([520, 260])
         split.setChildrenCollapsible(False)
-        lay.addWidget(split, 1)
+        self.test_view = trial.TrialView()
+        self.test_view.happened.connect(self._happened)
+        self.test_result = QLabel()
+        self.test_result.setWordWrap(True)
+        self.test_result.setContentsMargins(12, 6, 12, 6)
+        test_area = QScrollArea()
+        test_area.setWidget(self.test_view)
+        test_area.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        test_area.setFrameShape(QFrame.Shape.NoFrame)
+        test_page = QWidget()
+        page = QVBoxLayout(test_page)
+        page.setContentsMargins(0, 0, 0, 0)
+        page.addWidget(self.test_result)
+        page.addWidget(test_area, 1)
+        self.pages = QStackedWidget()
+        self.pages.addWidget(split)
+        self.pages.addWidget(test_page)
+        lay.addWidget(self.pages, 1)
         self.notes = QLabel()
         self.notes.setWordWrap(True)
         self.notes.setContentsMargins(12, 6, 12, 6)
@@ -728,6 +749,52 @@ class ObjectEditor(QWidget):
         lay = dialogs.layout(self.element.tree, mode, self.doc.names)
         if lay is not None:
             self.canvas.show_screen(dialogs.draw(lay, mode, threed), pal, self.zoom_box.currentData())
+        self.test_button.setEnabled(lay is not None)
+        if self.testing:
+            if lay is None:
+                self.test_button.setChecked(False)
+            else:
+                self._start_test()
+
+    # ------------------------------------------------------------------ Test
+
+    @property
+    def testing(self) -> bool:
+        return self.test_button.isChecked()
+
+    def _test(self, on: bool):
+        """Operate the dialog or menu instead of editing it."""
+        self.pages.setCurrentIndex(int(on))
+        self.step_box.setEnabled(not on)
+        if on:
+            self._start_test()
+            self.test_view.setFocus()
+        else:
+            self.test_view.start(None)
+            self.canvas.setFocus()
+        self._show_object()
+
+    def _start_test(self):
+        """From the state of the element; every change to it, such as undo, starts the test again."""
+        mode, pal, threed = self.screen()
+        menu = self.element.kind == 'menu' and dialogs.menu_parts(self.element.tree) is not None
+        self.test_view.start((trial.MenuBar if menu else trial.dialog)(self.element.tree, mode, threed), pal, self.zoom_box.currentData())
+        self.test_result.setText(tr('Die Maus über die Titel bewegen und einen Eintrag anklicken. Das Menü selbst ändert sich nicht.') if menu else
+                                 tr('Klicken und tippen wie auf dem Atari. Der Dialog selbst ändert sich dabei nicht.'))
+
+    def _happened(self, r: trial.Result):
+        objs = self.objects()
+
+        def what(n: int) -> str:
+            text = self.state.get(n).name or objinfo.content(objs[n]) or objinfo.type_name(objs[n])
+            return f'{n} · {text}'
+
+        self.test_result.setText(
+            tr('Neben den Dialog geklickt: Das AES gibt nur einen Ton aus.') if r.kind == 'beep' else
+            tr('Gesperrter Eintrag {item}: Das Programm erfährt nichts davon.', item=what(r.obj)) if r.kind == 'locked' else
+            tr('Das Programm bekommt MN_SELECTED: Titel {title}, Eintrag {item}', title=what(r.title), item=what(r.obj)) if r.kind == 'item' else
+            tr('form_do() liefert {value}: Doppelklick auf Objekt {item}', value=f'0x{trial.DOUBLE | r.obj:04X}', item=what(r.obj)) if r.double else
+            tr('form_do() endet mit Objekt {item}', item=what(r.obj)))
 
     def select(self, obj: int | None):
         self.current, self._others = obj, []
@@ -814,10 +881,12 @@ class ObjectEditor(QWidget):
         for n, it in self.nodes.items():
             if it.isSelected() != (n in chosen):
                 it.setSelected(n in chosen)
-        self.panels_enabled(s is not None)
+        self.panels_enabled(s is not None and not self.testing)
         if s is not None:
             self._fill_panel(o, s)
-            if self._others:
+            if self.testing:
+                self.panels_enabled(False)
+            elif self._others:
                 self._fill_several(chosen)
         else:
             self.panel_title.setText(tr('Kein Objekt gewählt'))
@@ -1049,7 +1118,7 @@ class ObjectEditor(QWidget):
 
     def _update_actions(self):
         n, state, menu = self.current, self.state, None
-        ok = self.element.regular and state.get(n) is not None
+        ok = self.element.regular and state.get(n) is not None and not self.testing
         several = self._topmost(self.selection())
         up = down = remove = copy = False
         if ok and self.element.kind == 'menu':
@@ -1068,13 +1137,13 @@ class ObjectEditor(QWidget):
         self.add_button.setEnabled(ok)
         self.a_order.setEnabled(ok and self.element.kind != 'menu')
         taken = self._copied()
-        take = bool(taken) and not any(self._locked(c) for c in taken)
+        take = bool(taken) and not self.testing and not any(self._locked(c) for c in taken)
         put = ok
         for a, on in zip(self.clip_actions, (take and remove, take, put)):
             a.setEnabled(on)
         for a, on in zip(self.actions_, (copy, remove, up, down)):
             a.setEnabled(on)
-        self.align_button.setEnabled(len(several) > 1)
+        self.align_button.setEnabled(len(several) > 1 and not self.testing)
         for how, a in self.align_actions.items():
             a.setEnabled(len(several) > (2 if how in ('hspace', 'vspace') else 1))
         drag = self.element.regular and self.element.kind != 'menu'
@@ -1287,7 +1356,7 @@ class ObjectEditor(QWidget):
                         name=self.doc.free_name(el.hint, el) if el.hint and not el.users else '')
 
     def can_place(self) -> bool:
-        return self.element.kind == 'dialog' and self.element.regular and self.state.get(0) is not None
+        return self.element.kind == 'dialog' and self.element.regular and self.state.get(0) is not None and not self.testing
 
     def _box_at(self, at: tuple[int, int]) -> tuple[int, Geometry]:
         """The innermost box at a pixel of the drawing, otherwise the root, and its place there."""

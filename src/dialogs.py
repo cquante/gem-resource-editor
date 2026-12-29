@@ -52,7 +52,7 @@ def label(o: Object, names: DefNames | None) -> str:
     return ' · '.join(parts)
 
 
-def _convert(o: Object, mode: ScreenMode, names: DefNames | None) -> Obj:
+def convert(o: Object, mode: ScreenMode, names: DefNames | None) -> Obj:
     x, y, w, h = objinfo.pixels(o, mode.font.width, mode.font.height, mode.width)
     item = o.item if o.item is not None and o.item.kind != 'error' else None
     ob = Obj(o.type, x, y, w, h, flags=o.flags, state=o.state, spec=o.spec,
@@ -84,7 +84,7 @@ def _subtree(o: Object, mode: ScreenMode, names: DefNames | None,
     Convert the subtree at `o` the way ob_draw(tree, o, MAX_DEPTH) draws it.
     (ax, ay): absolute position of `o`; its own coordinates if omitted.
     """
-    top = _convert(o, mode, names)
+    top = convert(o, mode, names)
     ax = top.x if ax is None else ax
     ay = top.y if ay is None else ay
     boxes: list[Box] = []
@@ -94,7 +94,7 @@ def _subtree(o: Object, mode: ScreenMode, names: DefNames | None,
         boxes.extend(_extent(ob, x, y))
         if depth <= MAX_DEPTH and not ob.flags & HIDETREE:
             for c in src.children:
-                cob = _convert(c, mode, names)
+                cob = convert(c, mode, names)
                 ob.children.append(cob)
                 todo.append((cob, c, x + cob.x, y + cob.y, depth + 1))
     return top, boxes
@@ -175,11 +175,11 @@ def _menu_layout(tree: Tree, mode: ScreenMode, names: DefNames | None, desk_fixu
     desk = menu_fixup(tree, boxes_o[0]) if desk_fixup else None
     if desk is not None:
         boxes_o = [desk] + boxes_o[1:]
-    root = _convert(tree.root, mode, names)
-    menus = _convert(menus_o, mode, names)
+    root = convert(tree.root, mode, names)
+    menus = convert(menus_o, mode, names)
 
     # mn_bar: the bar; the titles are placed one by one with their boxes below
-    pos = _convert(bar_o, mode, names)
+    pos = convert(bar_o, mode, names)
     bx, by = root.x + pos.x, root.y + pos.y
     bar, boxes = _subtree(bar_o, mode, names, bx, by)
     active = bar.children[0]
@@ -194,7 +194,7 @@ def _menu_layout(tree: Tree, mode: ScreenMode, names: DefNames | None, desk_fixu
     for i in range(max(len(titles), len(boxes_o))):
         title = titles[i] if i < len(titles) else None
         box_o = boxes_o[i] if i < len(boxes_o) else None
-        box_pos = _convert(box_o, mode, names) if box_o is not None else None
+        box_pos = convert(box_o, mode, names) if box_o is not None else None
         orig_box = base_x + box_pos.x if box_pos is not None else None
         orig_title = ax0 + title.x if title is not None else None
 

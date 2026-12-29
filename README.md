@@ -174,6 +174,16 @@ renumbering on request changes existing numbers. Menus are always numbered in or
 objects are affected. When saving, it carries the names in HRD, DEF, RSD, DFN and RSO files along (with a `.bak` copy).
 RSM files are not adapted.
 
+### Trying it out
+
+“Test” (F5) in a dialog, menu or alert lets you operate it as on the Atari, without an emulator. Buttons, radio buttons and
+input fields respond, Tab and the arrow keys change the field, Return triggers the default button, Esc clears the field.
+Menus drop down under the mouse. A line above the dialog tells what the program would receive, such as the object
+that ends `form_do()`; the next click or key goes on. For alerts you can choose the default button.
+
+The test follows the behavior of EmuTOS, including what is allowed in input fields. It changes nothing in the resource. Objects drawn
+by the program (`G_USERDEF`) remain placeholders, the first menu appears as without accessories, and submenus do not open.
+
 ### Names and constants
 
 F2 names the element selected in the tree, or the object selected in a dialog (side panel, “Name”). Images and TEDINFOs
@@ -231,6 +241,7 @@ Qt runs without a window, and the editor's settings are left untouched.
 | `src/imageeditor.py`, `src/canvas.py`, `src/pixels.py` | pixel editor, canvas, pixel operations |
 | `src/objecteditor.py` | editor for dialogs and menus |
 | `src/imageexport.py` | PNG files and dragging out of the window |
+| `src/trial.py` | trying out dialogs, menus and alerts |
 | `src/imageimport.py` | conversion of pictures from other programs, adjustment dialog |
 | `src/clip.py` | elements on the clipboard |
 | `src/create.py` | empty files, new and copied elements |
