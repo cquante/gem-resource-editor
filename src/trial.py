@@ -267,7 +267,7 @@ class Form(Trial):
         return None
 
     def draw(self):
-        scr = Screen(self.w, self.h, self.mode)
+        scr = Screen(self.w, self.h, self.mode, self.x0, self.y0)
         root = self.objs[0]
         self.drawer.draw(scr, root, root.x - self.x0, root.y - self.y0)
         ob = self.objs[self.edit]

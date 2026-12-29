@@ -159,8 +159,9 @@ def ob_format(just: int, raw: bytes, tmpl: bytes) -> bytes:
 class Screen:
     """Virtual screen: register values and coverage (0 = never painted, transparent)."""
 
-    def __init__(self, w: int, h: int, mode: ScreenMode):
+    def __init__(self, w: int, h: int, mode: ScreenMode, x0: int = 0, y0: int = 0):
         self.w, self.h = w, h
+        self.x0, self.y0 = x0, y0        # position on the real screen, which fill patterns are aligned to
         self.mode = mode
         self.ncolors = mode.ncolors
         self.top = self.ncolors - 1
@@ -213,7 +214,7 @@ class Screen:
             if fis == FIS_SOLID:
                 word = 0xFFFF
             elif fis == FIS_PATTERN:
-                word = DITHER[min(max(style, 1), 8) - 1][yy & 3]
+                word = DITHER[min(max(style, 1), 8) - 1][yy + self.y0 & 3]
             else:
                 word = 0
             a = yy * self.w + x0
@@ -226,11 +227,11 @@ class Screen:
                 self.px[a:b] = bytes(n)
             elif mode == MD_REPLACE:
                 pat = bytes(reg if (word >> (15 - i)) & 1 else 0 for i in range(16))
-                start = x0 & 15
+                start = x0 + self.x0 & 15
                 self.px[a:b] = (pat * (n // 16 + 2))[start:start + n]
             else:
                 for xx in range(x0, x1):
-                    self._put(yy * self.w + xx, bool((word >> (15 - (xx & 15))) & 1), mode, reg)
+                    self._put(yy * self.w + xx, bool((word >> (15 - (xx + self.x0 & 15))) & 1), mode, reg)
                 continue
             self.cov[a:b] = full
 

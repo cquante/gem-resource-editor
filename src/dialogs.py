@@ -230,7 +230,7 @@ def _menu_layout(tree: Tree, mode: ScreenMode, names: DefNames | None, desk_fixu
 
 
 def draw(lay: Layout, mode: ScreenMode, threed: bool = True) -> Screen:
-    scr = Screen(lay.w, lay.h, mode)
+    scr = Screen(lay.w, lay.h, mode, lay.x0, lay.y0)
     drawer = Drawer(mode, threed)
     for ob, ax, ay in lay.parts:
         drawer.draw(scr, ob, ax - lay.x0, ay - lay.y0)
