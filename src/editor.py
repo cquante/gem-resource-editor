@@ -14,10 +14,11 @@ Usage:  python3 src/editor.py [--lang de|en] [FILE.RSC]
 from __future__ import annotations
 
 import sys
+from dataclasses import replace
 from pathlib import Path
 
-from PyQt6.QtCore import QEvent, QLibraryInfo, QSettings, QSize, Qt, QTimer, QTranslator
-from PyQt6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence, QPalette
+from PyQt6.QtCore import QEvent, QLibraryInfo, QPoint, QSettings, QSize, Qt, QTimer, QTranslator
+from PyQt6.QtGui import QAction, QActionGroup, QColor, QIcon, QImage, QKeySequence, QPalette
 from PyQt6.QtWidgets import (QApplication, QDockWidget, QFileDialog, QLabel, QMainWindow, QMenu, QMessageBox,
                              QScrollArea, QStackedWidget, QTabBar, QTabWidget, QToolBar, QTreeWidget, QTreeWidgetItem,
                              QWidget)
@@ -27,6 +28,7 @@ import create
 import dialogs
 import header
 import i18n
+import imageimport
 import objdraw
 import objinfo
 import rsc
@@ -34,14 +36,14 @@ import theme
 import writer
 from document import Document, ImageElement, TextElement, TreeElement
 from i18n import N_, tr
-from imageeditor import ImageEditor
+from imageeditor import IMAGE_FILTER, ImageEditor
 from objecteditor import ObjectEditor
 from palettes import PALETTES
 from texteditors import EDITORS, TextEditor
 from views import KEY, CategoryView, ErrorView, FileOverview, GoneView, NameDelegate
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.8'
+VERSION = '0.9'
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
               ('cursor', N_('Mauszeiger')))
@@ -64,6 +66,8 @@ class MainWindow(QMainWindow):
         self.screen_key = self._setting('screen', objdraw.SCREEN_MODES, 'vga16')
         self.threed = self.settings.value('threed', True, type=bool)
         self._stale = False
+        self._dragged = ''                          # what is being dragged over the window
+        self._drop_item: QTreeWidgetItem | None = None
         self._fresh_layout = False                  # divide the docks sensibly when first shown
 
         self.tree = QTreeWidget()
@@ -401,6 +405,8 @@ class MainWindow(QMainWindow):
         kinds = dict(create.KINDS)
         if key[0] == 'category' and key[1] in kinds:
             m.addAction(self._new_text(key[1]), lambda: self.create(key[1]))
+        if key[0] == 'category' and key[1] in IMAGE_KINDS:
+            m.addAction(tr('Aus Bilddatei …'), lambda: self.import_images(key[1])).setEnabled(not self._why_no_import(key[1]))
         if el is not None and el.state is not None:
             m.addSeparator()
             m.addAction(tr('Rückgängig'), lambda: self.doc.undo(el)).setEnabled(bool(el.undo or el.gone))
@@ -718,6 +724,50 @@ class MainWindow(QMainWindow):
             el = create.create(self.doc, kind)
             self.open_key((el.kind, el.index), keep=True)
 
+    def _why_no_import(self, kind: str) -> str:
+        """A file has either mouse cursors or bitmaps: nothing else tells them apart (mforms.find)."""
+        if kind == 'cursor' and any(not e.gone for e in self.doc.of_kind('image')):
+            return tr('Mauszeiger sind nur in Dateien ohne Bitmaps möglich.')
+        return ''
+
+    def import_images(self, kind: str):
+        names, _ = QFileDialog.getOpenFileNames(self, tr('Bild importieren'), str(self.doc.path.parent), tr(IMAGE_FILTER))
+        self.insert_images(kind, self._read_images(names))
+
+    def _read_images(self, names: list[str]) -> list[tuple[str, QImage]]:
+        out, bad = [], []
+        for n in names:
+            img = imageimport.read_image(n)
+            out.append((Path(n).name, img)) if not img.isNull() else bad.append(Path(n).name)
+        if bad:
+            self.statusBar().showMessage(tr('{name} lässt sich nicht als Bild lesen.', name=', '.join(bad)), 8000)
+        return out
+
+    def insert_images(self, kind: str, images: list[tuple[str, QImage]]):
+        """New elements from pictures, each after a look at the result."""
+        options = None
+        for i, (name, img) in enumerate(images):
+            size = imageimport.default_size(kind, img)
+            if options is not None and options.rest:
+                if kind == 'image':                            # bitmaps keep their own sizes, icons the chosen one
+                    options = replace(options, w=size[0], h=size[1])
+                if options.fit == 'orig' and (img.width() > options.w or img.height() > options.h):
+                    options = replace(options, fit='fit')
+            else:
+                before, options = options, imageimport.default_options(img, *size, colors=16 if kind == 'cicon' else 2)
+                if before is not None:
+                    options = replace(options, depths=before.depths)
+                title = f'{self._new_text(kind) if kind in dict(create.KINDS) else tr("Neuer Mauszeiger")} · {name}'
+                dlg = imageimport.ImportDialog(
+                    self, img, options, lambda o, img=img: imageimport.previews(imageimport.new_state(kind, img, o, self.pal), self.pal),
+                    title + (f' ({i + 1}/{len(images)})' if len(images) > 1 else ''), tr('Anlegen'),
+                    size if kind == 'cursor' else None, depths=kind == 'cicon', rest=len(images) - i - 1)
+                if not dlg.exec():
+                    return
+                options = dlg.options()
+            el = self.doc.add(kind, imageimport.new_state(kind, img, options, self.pal))
+            self.open_key((el.kind, el.index), keep=True)
+
     def copy_element(self, el=None):
         el = el or self.current_element()
         if el is not None and create.can_copy(el):
@@ -858,14 +908,85 @@ class MainWindow(QMainWindow):
                 if isinstance(w, (ImageEditor, ObjectEditor)):
                     w.refresh_icons()
 
+    def _drop_target(self, pos: QPoint) -> str | ImageEditor | None:
+        """Where a picture dropped here belongs: a category of images or a pixel editor."""
+        w = self.childAt(pos)
+        if self.doc is None or w is None:
+            return None
+        if self.tree.isAncestorOf(w):
+            it = self.tree.itemAt(self.tree.viewport().mapFrom(self, pos))
+            key = it.data(0, KEY) if it is not None else ('file',)
+            kind = key[1] if key[0] == 'category' else key[0]
+            return kind if kind in IMAGE_KINDS else None
+        current = self.tabs.currentWidget()
+        if not self.tabs.isAncestorOf(w):
+            return None
+        if isinstance(current, ImageEditor):
+            return current
+        if current is self.overview and self.where[0] == 'category' and self.where[1] in IMAGE_KINDS:
+            return self.where[1]
+        return None
+
+    def _show_drop(self, target):
+        """Highlight the category a picture would go to."""
+        if self._drop_item is not None and self._drop_item in self.nodes.values():
+            self._drop_item.setData(0, Qt.ItemDataRole.BackgroundRole, None)
+        self._drop_item = self.nodes.get(('category', target)) if isinstance(target, str) else None
+        if self._drop_item is not None:
+            color = self.palette().color(QPalette.ColorRole.Highlight)
+            color.setAlpha(110)
+            self._drop_item.setBackground(0, color)
+
     def dragEnterEvent(self, event):
-        if event.mimeData().hasUrls():
-            event.acceptProposedAction()
+        mime = event.mimeData()
+        self._dragged = ('image' if imageimport.image_files(mime) else 'file' if imageimport.local_files(mime)
+                         else 'image' if mime.hasImage() else '')
+        if self._dragged:
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+
+    def dragMoveEvent(self, event):
+        if self._dragged == 'image':
+            target = self._drop_target(event.position().toPoint())
+            why = self._why_no_import(target) if isinstance(target, str) else ''
+            self._show_drop(None if why else target)
+            self.statusBar().showMessage(why or (
+                tr('Bilder auf Icons, Farb-Icons, Bitmaps oder in einen Pixel-Editor ziehen') if target is None else
+                tr('Neues Element in „{kind}“', kind=tr(dict(CATEGORIES)[target])) if isinstance(target, str) else
+                tr('In „{name}“ einfügen', name=target.element.title)))
+            if target is None or why:
+                event.ignore()
+                return
+        event.setDropAction(Qt.DropAction.CopyAction)
+        event.accept()
+
+    def dragLeaveEvent(self, event):
+        self._show_drop(None)
+        self.statusBar().clearMessage()
 
     def dropEvent(self, event):
-        paths = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
-        if paths:
-            self.load(paths[0])
+        mime, pos = event.mimeData(), event.position().toPoint()
+        self.dragLeaveEvent(None)
+        if self._dragged == 'file':
+            name = imageimport.local_files(mime)[0]
+            QTimer.singleShot(0, lambda: self.load(name))
+        else:
+            target = self._drop_target(pos)
+            if target is None or isinstance(target, str) and self._why_no_import(target):
+                return
+            files = imageimport.image_files(mime)
+            images = self._read_images(files) if files else [(tr('Bild'), QImage(mime.imageData()))]
+            images = [e for e in images if not e[1].isNull()]
+            if isinstance(target, str):
+                start = lambda: self.insert_images(target, images)
+            else:
+                cx, cy = target.canvas.cell()
+                p = target.canvas.mapFrom(self, pos)
+                start = lambda: images and target.insert_image(images[0][1], (p.x() // cx, p.y() // cy))
+            QTimer.singleShot(0, start)                        # the program the picture comes from must not wait for the dialog
+            self.activateWindow()
+        event.setDropAction(Qt.DropAction.CopyAction)
+        event.accept()
 
     def closeEvent(self, event):
         if not self.may_discard():

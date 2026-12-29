@@ -218,6 +218,7 @@ class TileView(QListWidget):
         self.setViewMode(QListView.ViewMode.IconMode)
         self.setResizeMode(QListView.ResizeMode.Adjust)
         self.setMovement(QListView.Movement.Static)
+        self.setAcceptDrops(False)                             # pictures are taken by the main window
         self.setSpacing(8)
         self.setWordWrap(True)
         self.setFrameShape(QFrame.Shape.NoFrame)

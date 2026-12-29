@@ -65,22 +65,25 @@ def _menu() -> TreeState:
     return TreeState(tuple(out))
 
 
-def _image(kind: str) -> ImageState:
-    blank = bytes(SIZE * SIZE)
+def image_state(kind: str, w: int = SIZE, h: int = SIZE, depths: tuple[int, ...] = (4,)) -> ImageState:
+    """An empty image. depths: planes of the color levels of a color icon."""
+    blank = bytes(w * h)
     if kind == 'image':
-        return ImageState(kind, SIZE, SIZE, (Level(1, blank),), {'color': 1})
-    width = 72                                                 # the text below is wider than the image, as in the desktop
-    props = {'fg': 1, 'bg': 0, 'char': 0, 'text': b'', 'xchar': 0, 'ychar': 0, 'xicon': (width - SIZE) // 2, 'yicon': 0,
-             'xtext': 0, 'ytext': SIZE, 'wtext': width, 'htext': 8}
+        return ImageState(kind, w, h, (Level(1, blank),), {'color': 1})
+    if kind == 'cursor':
+        return ImageState(kind, w, h, (Level(1, blank, blank),), {'xhot': 0, 'yhot': 0, 'nplanes': 1, 'mask_color': 0, 'data_color': 1})
+    width = max(72, w)                                                 # the text below is wider than the image, as in the desktop
+    props = {'fg': 1, 'bg': 0, 'char': 0, 'text': b'', 'xchar': 0, 'ychar': 0, 'xicon': (width - w) // 2, 'yicon': 0,
+             'xtext': 0, 'ytext': h, 'wtext': width, 'htext': 8}
     if kind == 'icon':
-        return ImageState(kind, SIZE, SIZE, (Level(1, blank, blank),), props)
-    return ImageState(kind, SIZE, SIZE, (Level(1, blank, blank, mono=True), Level(4, blank, blank)), props)
+        return ImageState(kind, w, h, (Level(1, blank, blank),), props)
+    return ImageState(kind, w, h, (Level(1, blank, blank, mono=True), *(Level(d, blank, blank) for d in depths)), props)
 
 
 def create(doc: Document, kind: str) -> ImageElement | TextElement | TreeElement:
     state = {'dialog': _dialog, 'menu': _menu,
              'string': lambda: TextState(rsc.from_edit(tr('Neuer Text'))),
-             'alert': lambda: TextState(rsc.from_edit(f'[1][{tr("Neuer Text")}][  OK  ]'))}.get(kind, lambda: _image(kind))()
+             'alert': lambda: TextState(rsc.from_edit(f'[1][{tr("Neuer Text")}][  OK  ]'))}.get(kind, lambda: image_state(kind))()
     return doc.add(kind, state)
 
 

@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QDialog, QDi
                              QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea,
                              QSizePolicy, QSpinBox, QToolBar, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
+import imageimport
 import palettes
 import pixels
 import render
@@ -851,12 +852,63 @@ class ImageEditor(QWidget):
         name, _ = QFileDialog.getOpenFileName(self, tr('Bild importieren'), str(self.doc.path.parent), tr(IMAGE_FILTER))
         if not name:
             return
-        img = QImage(name)
+        img = imageimport.read_image(name)
         if img.isNull():
             QMessageBox.warning(self, tr('Bild importieren'), tr('{name} lässt sich nicht als Bild lesen.', name=name))
             return
-        self.canvas.select(None)
-        self.place_image(img)
+        self.insert_image(img)
+
+    def insert_image(self, img: QImage, at: tuple[int, int] | None = None):
+        """Adjust a picture and insert it. at: pixel where it was dropped."""
+        s, c = self.state, self.canvas
+        whole, sel = (s.w, s.h), c.sel
+        box = (sel[2] - sel[0], sel[3] - sel[1]) if sel else whole
+        editable = [i for i, lv in enumerate(s.levels) if lv.editable]
+        hows = [('float', N_('Als verschiebbarer Ausschnitt')), ('replace', N_('Ganzes Bild ersetzen'))]
+        if len(s.levels) > 1:
+            hows.append(('all', N_('Ganzes Bild in allen Farbstufen ersetzen')))
+        blank = lambda p: not any(p.data) and not any(p.mask or b'')
+        how = 'float' if sel or not blank(c.pix) else 'all' if len(s.levels) > 1 and all(blank(s.pix(i)) for i in editable) else 'replace'
+
+        def piece(o: imageimport.Options) -> tuple[Pix, tuple[int, int]]:
+            px, r = imageimport.prepare(img, o)
+            pix = imageimport.quantize(px, o.w, o.h, c.colors, c.pix.mask is not None, o)
+            if o.how != 'float':
+                return pix, (0, 0)
+            pix = pix.crop((r.x(), r.y(), r.x() + r.width(), r.y() + r.height()))
+            mid = ((sel[0] + sel[2]) // 2, (sel[1] + sel[3]) // 2) if sel else at or (s.w // 2, s.h // 2)
+            return pix, tuple(max(0, min(m - size // 2, total - size)) for m, size, total in zip(mid, (pix.w, pix.h), whole))
+
+        def result(o: imageimport.Options) -> list[tuple[str, QImage]]:
+            if o.how == 'all':
+                return imageimport.previews(imageimport.fill_levels(s, img, o, self.pal), self.pal)
+            pix, place = piece(o)
+            if o.how == 'float':
+                part, pix = pix, c.pix.copy()
+                pix.paste(part, *place)
+            return [(tr('Ergebnis'), self.to_image(pix))]
+
+        dlg = imageimport.ImportDialog(self, img, imageimport.default_options(img, *box, how, len(c.colors)), result, tr('Bild einfügen'),
+                                       tr('Einfügen|Anpassungsdialog'), whole, hows)
+        if not dlg.exec():
+            return
+        o = dlg.options()
+        if o.how == 'all':
+            c.select(None)
+            self.selected = False
+            state = imageimport.fill_levels(s, img, o, self.pal)
+            self.level = state.best_level(8)
+            self._edit(state)
+            self.reload()
+            return
+        pix, (x, y) = piece(o)
+        c.select(None)
+        if o.how == 'replace':
+            c.replace(pix)
+        else:
+            self.tool_actions['select'].setChecked(True)
+            c.select((x, y, x + pix.w, y + pix.h))
+            c.paste(pix)
 
     def export_png(self):
         safe = ''.join(c if c.isalnum() or c in '-_' else '_' for c in self.element.title)

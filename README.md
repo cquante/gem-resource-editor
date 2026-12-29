@@ -88,6 +88,19 @@ Gradients run from the first to the second color, from the point where the drag 
 the selection or, without one, the connected area under the starting point. In-between shades are taken from the
 palette and dithered; the button next to the selection tool turns this off.
 
+### Pictures from other programs
+
+Drag a picture from the file manager or a web browser onto “Icons”, “Color icons” or “Bitmaps” in the tree, or into the
+overview of such a category, and it becomes a new element. Dropped into a pixel editor, it is inserted there. Before that
+a dialog shows the result and lets you choose size, fit, dithering, brightness and contrast, make the background
+transparent, and pick the color depths of a color icon; “Cancel” changes nothing. Several pictures at once are shown one
+after the other, or all converted like the first one.
+
+In the pixel editor the picture becomes a movable cutout, or replaces the whole image, for color icons also in all color
+depths at once (images of their own for “selected” are dropped then). “From picture file …” in the context menu of a
+category and “Import image …” in the editor do the same without dragging. Any format Qt can read will do, such as PNG,
+JPEG, GIF, BMP, SVG or WebP. Mouse cursors are only possible in files without bitmaps, because nothing else tells them apart.
+
 ### Dialogs and menus
 
 A click selects an object, dragging moves it, the handles resize it. The arrow keys do the same (with Shift: size),
@@ -167,6 +180,7 @@ Qt runs without a window, and the editor's settings are left untouched.
 | `src/writer.py` | writing changes into the RSC file |
 | `src/imageeditor.py`, `src/canvas.py`, `src/pixels.py` | pixel editor, canvas, pixel operations |
 | `src/objecteditor.py` | editor for dialogs and menus |
+| `src/imageimport.py` | conversion of pictures from other programs, adjustment dialog |
 | `src/create.py` | empty files, new and copied elements |
 | `src/objtree.py` | structure of object trees: add, delete, move, menus |
 | `src/namefiles.py` | brings name files up to date |

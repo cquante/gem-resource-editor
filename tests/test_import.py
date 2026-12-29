@@ -1,0 +1,289 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Christian Quante
+"""Pictures from other programs: conversion, adjustment dialog, drag and drop."""
+
+import unittest
+from dataclasses import replace
+
+import common
+from PyQt6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
+from PyQt6.QtGui import QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QImage, QPainter
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication
+
+app = QApplication.instance() or QApplication(['test'])
+
+import create  # noqa: E402
+import editor  # noqa: E402
+import imageimport  # noqa: E402
+from document import Document  # noqa: E402
+from imageimport import ImportDialog, Options, prepare, quantize  # noqa: E402
+
+BW = [0xFFFFFF, 0]
+
+
+def picture(w: int, h: int, back='white') -> QImage:
+    """A red disc on a plain background."""
+    img = QImage(w, h, QImage.Format.Format_ARGB32)
+    img.fill(QColor(back))
+    p = QPainter(img)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor('red'))
+    p.drawEllipse(w // 4, h // 4, w // 2, h // 2)
+    p.end()
+    return img
+
+
+def ramp(w: int, h: int) -> QImage:
+    img = QImage(w, h, QImage.Format.Format_RGB32)
+    for x in range(w):
+        for y in range(h):
+            img.setPixelColor(x, y, QColor(*[255 * x // (w - 1)] * 3))
+    return img
+
+
+class Conversion(unittest.TestCase):
+    def test_fit(self):
+        img = picture(100, 50)
+        for fit, rect in {'fit': (0, 8, 32, 16), 'fill': (0, 0, 32, 32), 'stretch': (0, 0, 32, 32), 'orig': (0, 0, 32, 32)}.items():
+            px, r = prepare(img, Options(32, 32, fit))
+            self.assertEqual((r.x(), r.y(), r.width(), r.height(), len(px)), (*rect, 1024), fit)
+            self.assertEqual(sum(c >> 24 > 127 for c in px), r.width() * r.height())
+        small, r = prepare(picture(10, 6), Options(32, 32, 'orig'))
+        self.assertEqual((r.x(), r.y(), r.width(), r.height()), (11, 13, 10, 6))
+        self.assertEqual(small[16 * 32 + 16], 0xFFFF0000)
+
+    def test_default_dither(self):
+        way = lambda *a: imageimport.default_options(ramp(64, 64), *a).dither
+        self.assertEqual([way(32, 32, 'new', 2), way(32, 32, 'new', 16), way(128, 64, 'new', 16)], ['diffusion', 'none', 'diffusion'])
+
+    def test_extreme_sizes(self):
+        for size in ((1, 1), (3000, 1), (1, 3000), (17, 900)):
+            for fit, _ in imageimport.FITS:
+                for cut in (False, True):
+                    px, _ = prepare(picture(*size), Options(16, 5, fit, cutout=cut))
+                    self.assertEqual(len(px), 80)
+
+    def test_cut_out(self):
+        px, _ = prepare(picture(64, 64), Options(32, 32, cutout=True))
+        self.assertEqual((px[0] >> 24, px[16 * 32 + 16]), (0, 0xFFFF0000))
+        ring = picture(64, 64, 'red')
+        p = QPainter(ring)
+        p.fillRect(20, 20, 24, 24, QColor('blue'))
+        p.fillRect(28, 28, 8, 8, QColor('red'))                         # enclosed, does not reach the edge
+        p.end()
+        px, _ = prepare(ring, Options(64, 64, 'orig', cutout=True))
+        self.assertEqual((px[0] >> 24, px[32 * 64 + 32]), (0, 0xFFFF0000))
+
+    def test_exact_colors_stay(self):
+        colors = common.PAL[:16]
+        img = QImage(16, 1, QImage.Format.Format_RGB32)
+        for i, c in enumerate(colors):
+            img.setPixel(i, 0, 0xFF000000 | c)
+        for dither in ('none', 'diffusion'):
+            o = Options(16, 1, 'orig', dither=dither)
+            self.assertEqual(list(quantize(prepare(img, o)[0], 16, 1, colors, True, o).data), list(range(16)))
+
+    def test_dither_keeps_brightness(self):
+        for dither in ('ordered', 'diffusion'):
+            o = Options(64, 64, 'orig', dither=dither)
+            pix = quantize(prepare(ramp(64, 64), o)[0], 64, 64, BW, True, o)
+            for part in range(4):
+                dark = sum(pix.data[y * 64 + x] for y in range(64) for x in range(part * 16, part * 16 + 16)) / 1024
+                self.assertAlmostEqual(dark, 1 - (part + .5) / 4, delta=.06)
+        o = Options(64, 64, 'orig')
+        plain = quantize(prepare(ramp(64, 64), o)[0], 64, 64, BW, True, o)
+        self.assertEqual(sum(plain.data[:64]), 32)
+        count = lambda **kw: sum(quantize(prepare(ramp(64, 64), o)[0], 64, 64, BW, True, replace(o, **kw)).data[:64])
+        self.assertLess(count(brightness=30), 32)
+        self.assertEqual(count(invert=True), 32)
+        self.assertEqual(quantize(prepare(ramp(64, 64), o)[0], 64, 64, BW[::-1], True, o).data[:64],
+                         bytes(1 - v for v in plain.data[:64]))
+
+    def test_transparency(self):
+        o = Options(32, 32, 'orig', dither='diffusion')
+        px = prepare(picture(32, 32, 'transparent'), o)[0]
+        pix = quantize(px, 32, 32, BW, True, o)
+        self.assertEqual((pix.mask[0], pix.mask[16 * 33]), (0, 1))
+        self.assertIsNone(quantize(px, 32, 32, BW, False, o).mask)
+
+    def test_new_elements_reach_the_file(self):
+        doc = common.document()
+        made = []
+        for kind, depths in (('icon', (4,)), ('cicon', (4, 8)), ('image', (4,))):
+            img = picture(200, 120)
+            o = replace(imageimport.default_options(img, *imageimport.default_size(kind, img)), depths=depths, cutout=True)
+            made.append(doc.add(kind, imageimport.new_state(kind, img, o, common.PAL)))
+        self.assertEqual([(e.state.w, e.state.h) for e in made], [(32, 32), (32, 32), (208, 120)])
+        self.assertEqual([lv.planes for lv in made[1].state.levels], [1, 4, 8])
+        doc.save()
+        again = Document(doc.path)
+        for e in made:
+            self.assertEqual(next(x for x in again.of_kind(e.kind) if x.index == e.index).state, e.state)
+
+    def test_cursor(self):
+        doc = Document(common.write(create.empty_file()))
+        el = doc.add('cursor', imageimport.new_state('cursor', picture(64, 64), Options(16, 16, cutout=True), common.PAL))
+        doc.save()
+        self.assertEqual(Document(doc.path).of_kind('cursor')[0].state, el.state)
+
+
+class DragAndDrop(unittest.TestCase):
+    def setUp(self):
+        self.w = editor.MainWindow()
+        self.w.resize(1300, 850)
+        self.w.show()
+        self.w.set_screen('vga16')
+        self.w.load(common.sample())
+        self.w.tree.expandAll()
+        app.processEvents()
+        self.exec, self.dialogs, self.adjust = ImportDialog.exec, [], lambda dlg: True
+        ImportDialog.exec = lambda dlg: self.dialogs.append(dlg) or self.adjust(dlg)
+
+    def tearDown(self):
+        ImportDialog.exec = self.exec
+        self.w.doc = None
+        self.w.close()
+
+    def files(self, *sizes) -> QMimeData:
+        mime, urls = QMimeData(), []
+        for i, size in enumerate(sizes):
+            path = common.write(b'', f'bild{i}.png')
+            self.assertTrue(picture(*size).save(str(path)))
+            urls.append(QUrl.fromLocalFile(str(path)))
+        mime.setUrls(urls)
+        return mime
+
+    def drop(self, mime: QMimeData, pos: QPoint) -> bool:
+        """As the window system would do it; was it accepted?"""
+        args = Qt.DropAction.CopyAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+        enter, move, drop = QDragEnterEvent(pos, *args), QDragMoveEvent(pos, *args), QDropEvent(QPointF(pos), *args)
+        self.w.dragEnterEvent(enter)
+        if not enter.isAccepted():
+            return False
+        self.w.dragMoveEvent(move)
+        if not move.isAccepted():
+            return False
+        self.w.dropEvent(drop)
+        QTest.qWait(20)
+        return True
+
+    def at(self, key) -> QPoint:
+        view = self.w.tree.viewport()
+        self.w.tree.scrollToItem(self.w.nodes[key])
+        return view.mapTo(self.w, self.w.tree.visualItemRect(self.w.nodes[key]).center())
+
+    def count(self, kind: str) -> int:
+        return len(self.w.doc.of_kind(kind))
+
+    def test_categories_in_the_tree(self):
+        for kind in ('icon', 'cicon', 'image'):
+            n = self.count(kind)
+            self.assertTrue(self.drop(self.files((100, 80)), self.at(('category', kind))))
+            self.assertEqual(self.count(kind), n + 1)
+            self.assertIs(self.w.tabs.currentWidget().element, self.w.doc.of_kind(kind)[-1])
+        self.assertTrue(self.drop(self.files((20, 20)), self.at(('icon', 0))))      # an element stands for its category
+        self.assertEqual((self.count('icon'), len(self.dialogs)), (3, 4))
+        for key in (('category', 'dialog'), ('category', 'string'), ('file',), ('category', 'cursor')):
+            self.assertFalse(self.drop(self.files((20, 20)), self.at(key)), key)
+        self.assertEqual(len(self.dialogs), 4)
+        self.assertTrue(self.w.save())
+
+    def test_overview_and_cancel(self):
+        self.w.open_key(('category', 'cicon'))
+        app.processEvents()
+        view, n = self.w.category_view, self.count('cicon')
+        self.assertFalse(any(v.acceptDrops() for v in (view.tiles, view.tiles.viewport(), self.w.tree, self.w.tree.viewport())))
+        pos = view.mapTo(self.w, view.rect().center())
+        self.adjust = lambda dlg: False
+        self.assertTrue(self.drop(self.files((40, 40), (40, 40)), pos))
+        self.assertEqual((self.count('cicon'), len(self.dialogs), self.w.doc.modified), (n, 1, False))
+        self.adjust = lambda dlg: dlg.depths.setCurrentIndex(2) or True
+        self.drop(self.files((40, 40)), pos)
+        self.assertEqual([lv.planes for lv in self.w.doc.of_kind('cicon')[-1].state.levels], [1, 4, 8])
+
+    def test_several_pictures(self):
+        n, m = self.count('icon'), self.count('image')
+        self.drop(self.files((30, 30), (90, 90), (40, 40)), self.at(('category', 'icon')))
+        self.assertEqual((self.count('icon'), len(self.dialogs)), (n + 3, 3))
+        self.assertIn('(2/3)', self.dialogs[1].windowTitle())
+        self.adjust = lambda dlg: dlg.rest.setChecked(True) or True
+        self.drop(self.files((30, 30), (90, 50), (2000, 1000)), self.at(('category', 'image')))
+        self.assertEqual((self.count('image'), len(self.dialogs)), (m + 3, 4))
+        self.assertEqual([(e.state.w, e.state.h) for e in self.w.doc.of_kind('image')[-3:]], [(32, 30), (96, 50), (640, 320)])
+
+    def open(self, kind):
+        self.w.open_key((kind, 0))
+        app.processEvents()
+        return self.w.tabs.currentWidget()
+
+    def test_into_the_pixel_editor(self):
+        ed = self.open('cicon')
+        c, before = ed.canvas, ed.state
+        c.set_zoom(8)
+        app.processEvents()
+        spot = c.mapTo(self.w, QPoint(8 * 8 + 4, 8 * 8 + 4))             # pixel 8, 8
+        self.adjust = lambda dlg: False
+        self.assertTrue(self.drop(self.files((8, 8)), spot))
+        self.assertEqual(ed.state, before)                               # asked and declined
+        self.adjust = lambda dlg: True
+        self.drop(self.files((8, 8)), spot)
+        self.assertEqual((self.dialogs[-1].options().how, c.sel), ('float', (4, 4, 12, 12)))
+        self.assertEqual(c.colors[ed.state.pix(ed.level).pen_at(8, 8)], 0xFF0000)
+        ed.canvas.nudge(1, 0)
+        self.assertEqual(c.sel, (5, 4, 13, 12))                          # can still be moved
+        self.w.undo()
+        self.w.undo()
+        self.assertEqual(ed.state, before)
+        self.adjust = lambda dlg: dlg.how.setCurrentIndex(2) or True
+        self.drop(self.files((100, 100)), spot)
+        self.assertEqual({lv.data != old.data for lv, old in zip(ed.state.levels, before.levels)}, {True})
+        self.assertFalse(any(lv.has_selected for lv in ed.state.levels))
+        self.w.undo()
+        self.assertEqual(ed.state, before)                               # one step
+        self.adjust = lambda dlg: dlg.how.setCurrentIndex(1) or True
+        self.drop(self.files((100, 100)), spot)
+        changed = [lv != old for lv, old in zip(ed.state.levels, before.levels)]
+        self.assertEqual(changed.count(True), 1)
+
+    def test_into_a_selection_and_an_empty_image(self):
+        ed = self.open('icon')
+        ed.canvas.select((2, 3, 12, 9))
+        ed.insert_image(picture(60, 60))
+        dlg = self.dialogs[-1]
+        self.assertEqual((dlg.w.value(), dlg.h.value(), ed.canvas.sel), (10, 6, (4, 3, 10, 9)))
+        self.w.create('cicon')
+        self.w.tabs.currentWidget().insert_image(picture(60, 60))
+        self.assertEqual(self.dialogs[-1].options().how, 'all')
+        self.assertFalse(self.dialogs[-1].w.isEnabled())
+        self.w.create('icon')
+        self.w.tabs.currentWidget().insert_image(picture(60, 60))
+        self.assertEqual(self.dialogs[-1].options().how, 'replace')
+
+    def test_picture_without_file(self):
+        mime = QMimeData()
+        mime.setImageData(picture(24, 24))                               # as from a web browser
+        n = self.count('icon')
+        self.assertTrue(self.drop(mime, self.at(('category', 'icon'))))
+        self.assertEqual(self.count('icon'), n + 1)
+
+    def test_resource_files_are_still_opened(self):
+        mime, path = QMimeData(), common.sample()
+        mime.setUrls([QUrl.fromLocalFile(str(path))])
+        self.assertTrue(self.drop(mime, self.at(('category', 'icon'))))
+        self.assertEqual(self.w.doc.path, path)
+
+    def test_dialog_values(self):
+        seen = []
+        dlg = ImportDialog(None, picture(50, 50), Options(33, 20), lambda o: seen.append(o) or [('x', picture(8, 8))], 't', 'ok')
+        self.assertEqual(dlg.options().w, 48)
+        dlg.w.setValue(50)
+        self.assertEqual(dlg.options().w % 16, 0)
+        dlg.brightness.setValue(20)
+        dlg.cutout.setChecked(True)
+        QTest.qWait(150)
+        self.assertEqual((len(seen), seen[-1].brightness, dlg.tolerance.isEnabled()), (2, 20, True))
+
+
+if __name__ == '__main__':
+    unittest.main()

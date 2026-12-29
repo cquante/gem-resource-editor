@@ -91,6 +91,19 @@ Verläufe gehen von der ersten zur zweiten Farbe, vom Anfang bis zum Ende der ge
 Auswahl oder ohne Auswahl die zusammenhängende Fläche unter dem Startpunkt. Zwischentöne kommen aus der Palette und
 werden gerastert; der Knopf neben dem Auswahlwerkzeug schaltet das ab.
 
+### Bilder aus anderen Programmen
+
+Ein Bild aus der Dateiverwaltung oder dem Webbrowser, auf „Icons“, „Farb-Icons“ oder „Bitmaps“ im Baum oder in die
+Übersicht einer solchen Kategorie gezogen, wird dort ein neues Element. In einen Pixel-Editor gezogen, wird es dort
+eingefügt. Vorher zeigt ein Dialog das Ergebnis; Größe, Anpassung, Rasterung, Helligkeit und Kontrast sind einstellbar,
+der Hintergrund lässt sich durchsichtig machen, und für Farb-Icons sind die Farbstufen wählbar. „Abbrechen“ ändert
+nichts. Mehrere Bilder kommen nacheinander an die Reihe oder werden alle wie das erste umgewandelt.
+
+Im Pixel-Editor wird das Bild ein verschiebbarer Ausschnitt oder ersetzt das ganze Bild, bei Farb-Icons auch in allen
+Farbstufen zugleich (eigene Bilder für „gewählt“ entfallen dabei). „Aus Bilddatei …“ im Kontextmenü einer Kategorie und
+„Bild importieren …“ im Editor tun dasselbe ohne Ziehen. Es geht jedes Format, das Qt lesen kann, etwa PNG, JPEG, GIF,
+BMP, SVG oder WebP. Mauszeiger sind nur in Dateien ohne Bitmaps möglich, weil sie sonst nicht zu unterscheiden sind.
+
 ### Dialoge und Menüs
 
 Ein Klick wählt ein Objekt, Ziehen verschiebt es, die Anfasser ändern die Größe. Die Pfeiltasten tun dasselbe (mit
@@ -170,6 +183,7 @@ Qt läuft ohne Fenster, und die Einstellungen des Editors bleiben unberührt.
 | `src/writer.py` | Änderungen in die RSC-Datei schreiben |
 | `src/imageeditor.py`, `src/canvas.py`, `src/pixels.py` | Pixeleditor, Zeichenfläche, Rechenschritte |
 | `src/objecteditor.py` | Editor für Dialoge und Menüs |
+| `src/imageimport.py` | Umwandlung von Bildern aus anderen Programmen, Anpassungsdialog |
 | `src/create.py` | leere Dateien, neue und kopierte Elemente |
 | `src/objtree.py` | Aufbau der Objektbäume: Anlegen, Löschen, Umordnen, Menüs |
 | `src/namefiles.py` | hält Namensdateien aktuell |
