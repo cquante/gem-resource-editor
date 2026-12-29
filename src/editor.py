@@ -37,13 +37,13 @@ import writer
 from document import Document, ImageElement, TextElement, TreeElement
 from i18n import N_, tr
 from imageeditor import IMAGE_FILTER, ImageEditor
-from objecteditor import ObjectEditor
+from objecteditor import IMAGE_OBJECTS, ObjectEditor, grow_objects
 from palettes import PALETTES
 from texteditors import EDITORS, TextEditor
 from views import KEY, CategoryView, ErrorView, FileOverview, GoneView, NameDelegate
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.9'
+VERSION = '0.10'
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
               ('cursor', N_('Mauszeiger')))
@@ -500,6 +500,7 @@ class MainWindow(QMainWindow):
                 ed.opened.connect(self._open_item)
             else:
                 ed = ImageEditor(self.doc, el, self.pal, self.screen_mode.aspect)
+                ed.resized.connect(lambda dw, dh: self._grow_objects(el, dw, dh))
             ed.pinned.connect(lambda: self._keep_widget(ed))
             ed.status.connect(self.statusBar().showMessage)
             for name, panel in ed.panels.items():
@@ -743,30 +744,56 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(tr('{name} lässt sich nicht als Bild lesen.', name=', '.join(bad)), 8000)
         return out
 
-    def insert_images(self, kind: str, images: list[tuple[str, QImage]]):
-        """New elements from pictures, each after a look at the result."""
-        options = None
+    def _adjusted(self, images: list[tuple[str, QImage]], kind: str, room: tuple[int, int] = (640, 400)):
+        """Show the dialog for each picture; yields (kind, state) for a new element. kind '': to be chosen; room: see default_size."""
+        options, last = None, kind
         for i, (name, img) in enumerate(images):
-            size = imageimport.default_size(kind, img)
+            def defaults(k: str, img=img) -> imageimport.Options:
+                return imageimport.default_options(img, *imageimport.default_size(k, img, room), how=k, colors=16 if k == 'cicon' else 2)
+
             if options is not None and options.rest:
-                if kind == 'image':                            # bitmaps keep their own sizes, icons the chosen one
-                    options = replace(options, w=size[0], h=size[1])
+                fresh = defaults(last)
+                if last == 'image':                            # bitmaps keep their own sizes, icons the chosen one
+                    options = replace(options, w=fresh.w, h=fresh.h)
                 if options.fit == 'orig' and (img.width() > options.w or img.height() > options.h):
                     options = replace(options, fit='fit')
             else:
-                before, options = options, imageimport.default_options(img, *size, colors=16 if kind == 'cicon' else 2)
+                if not last:
+                    last = ('image' if max(img.width(), img.height()) > 64 else 'cicon' if self.doc.of_kind('cicon') else 'icon')
+                before, options = options, defaults(last)
                 if before is not None:
                     options = replace(options, depths=before.depths)
-                title = f'{self._new_text(kind) if kind in dict(create.KINDS) else tr("Neuer Mauszeiger")} · {name}'
+                title = (tr('Bild einfügen') if not kind else self._new_text(kind) if kind in dict(create.KINDS)
+                         else tr('Neuer Mauszeiger')) + f' · {name}' + (f' ({i + 1}/{len(images)})' if len(images) > 1 else '')
                 dlg = imageimport.ImportDialog(
-                    self, img, options, lambda o, img=img: imageimport.previews(imageimport.new_state(kind, img, o, self.pal), self.pal),
-                    title + (f' ({i + 1}/{len(images)})' if len(images) > 1 else ''), tr('Anlegen'),
-                    size if kind == 'cursor' else None, depths=kind == 'cicon', rest=len(images) - i - 1)
+                    self, img, options, lambda o, img=img: imageimport.previews(imageimport.new_state(o.how, img, o, self.pal), self.pal),
+                    title, tr('Anlegen') if kind else tr('Einfügen|Anpassungsdialog'),
+                    (16, 16) if kind == 'cursor' else None, () if kind else [(k, text) for k, _, text in IMAGE_OBJECTS],
+                    kind in ('', 'cicon'), len(images) - i - 1, None if kind else defaults)
                 if not dlg.exec():
                     return
                 options = dlg.options()
-            el = self.doc.add(kind, imageimport.new_state(kind, img, options, self.pal))
+                last = options.how
+            yield last, imageimport.new_state(last, img, options, self.pal)
+
+    def insert_images(self, kind: str, images: list[tuple[str, QImage]]):
+        """New elements from pictures, each after a look at the result."""
+        for k, state in self._adjusted(images, kind):
+            el = self.doc.add(k, state)
             self.open_key((el.kind, el.index), keep=True)
+
+    def place_images(self, ed: ObjectEditor, images: list[tuple[str, QImage]], at: tuple[int, int]):
+        """New elements and at once objects showing them, one below the other."""
+        for kind, state in self._adjusted(images, '', ed.room_at(at)):
+            if kind != 'image':                                # no room for a text nobody has entered
+                state = state.with_props(xicon=0, yicon=0, xtext=0, ytext=state.h, wtext=0, htext=0)
+            el = self.doc.add(kind, state)
+            ed.place_image(el, at)
+            at = at[0], at[1] + state.h
+
+    def _grow_objects(self, el: ImageElement, dw: int, dh: int):
+        n = grow_objects(self.doc, el, dw, dh, self.screen_mode)
+        self.statusBar().showMessage(tr('{n} Objekte angepasst; rückgängig machen lässt sich das im jeweiligen Dialog', n=n), 8000)
 
     def copy_element(self, el=None):
         el = el or self.current_element()
@@ -908,8 +935,8 @@ class MainWindow(QMainWindow):
                 if isinstance(w, (ImageEditor, ObjectEditor)):
                     w.refresh_icons()
 
-    def _drop_target(self, pos: QPoint) -> str | ImageEditor | None:
-        """Where a picture dropped here belongs: a category of images or a pixel editor."""
+    def _drop_target(self, pos: QPoint) -> str | ImageEditor | ObjectEditor | None:
+        """Where a picture dropped here belongs: a category of images, a pixel editor or a dialog."""
         w = self.childAt(pos)
         if self.doc is None or w is None:
             return None
@@ -923,6 +950,8 @@ class MainWindow(QMainWindow):
             return None
         if isinstance(current, ImageEditor):
             return current
+        if isinstance(current, ObjectEditor):
+            return current if w is current.canvas and current.can_place() else None
         if current is self.overview and self.where[0] == 'category' and self.where[1] in IMAGE_KINDS:
             return self.where[1]
         return None
@@ -951,7 +980,7 @@ class MainWindow(QMainWindow):
             why = self._why_no_import(target) if isinstance(target, str) else ''
             self._show_drop(None if why else target)
             self.statusBar().showMessage(why or (
-                tr('Bilder auf Icons, Farb-Icons, Bitmaps oder in einen Pixel-Editor ziehen') if target is None else
+                tr('Bilder auf Icons, Farb-Icons, Bitmaps, in einen Pixel-Editor oder auf einen Dialog ziehen') if target is None else
                 tr('Neues Element in „{kind}“', kind=tr(dict(CATEGORIES)[target])) if isinstance(target, str) else
                 tr('In „{name}“ einfügen', name=target.element.title)))
             if target is None or why:
@@ -979,6 +1008,10 @@ class MainWindow(QMainWindow):
             images = [e for e in images if not e[1].isNull()]
             if isinstance(target, str):
                 start = lambda: self.insert_images(target, images)
+            elif isinstance(target, ObjectEditor):
+                c = target.canvas
+                p = c.mapFrom(self, pos)
+                start = lambda: self.place_images(target, images, (p.x() // c.zoom, p.y() // (c.zoom * c.aspect)))
             else:
                 cx, cy = target.canvas.cell()
                 p = target.canvas.mapFrom(self, pos)

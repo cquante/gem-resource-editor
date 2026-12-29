@@ -91,6 +91,10 @@ Verläufe gehen von der ersten zur zweiten Farbe, vom Anfang bis zum Ende der ge
 Auswahl oder ohne Auswahl die zusammenhängende Fläche unter dem Startpunkt. Zwischentöne kommen aus der Palette und
 werden gerastert; der Knopf neben dem Auswahlwerkzeug schaltet das ab.
 
+„Größe ändern …“ passt auf Wunsch die Objekte an, die das Bild zeigen, um so viele Pixel, wie das Bild wächst oder
+schrumpft. „Größe an das Bild anpassen“ im Kontextmenü eines Dialogs gibt den gewählten Objekten genau die Größe ihres
+Bildes.
+
 ### Bilder aus anderen Programmen
 
 Ein Bild aus der Dateiverwaltung oder dem Webbrowser, auf „Icons“, „Farb-Icons“ oder „Bitmaps“ im Baum oder in die
@@ -98,6 +102,10 @@ Ein Bild aus der Dateiverwaltung oder dem Webbrowser, auf „Icons“, „Farb-I
 eingefügt. Vorher zeigt ein Dialog das Ergebnis; Größe, Anpassung, Rasterung, Helligkeit und Kontrast sind einstellbar,
 der Hintergrund lässt sich durchsichtig machen, und für Farb-Icons sind die Farbstufen wählbar. „Abbrechen“ ändert
 nichts. Mehrere Bilder kommen nacheinander an die Reihe oder werden alle wie das erste umgewandelt.
+
+Auf einen Dialog gezogen, wird das Bild je nach Wahl eine neue Bitmap, ein Icon oder ein Farb-Icon und gleich ein Objekt,
+das es zeigt, und zwar in dem Kasten unter der Maus. Rückgängig im Dialog entfernt das Objekt; das Bild bleibt im Baum
+und lässt sich dort löschen.
 
 Im Pixel-Editor wird das Bild ein verschiebbarer Ausschnitt oder ersetzt das ganze Bild, bei Farb-Icons auch in allen
 Farbstufen zugleich (eigene Bilder für „gewählt“ entfallen dabei). „Aus Bilddatei …“ im Kontextmenü einer Kategorie und

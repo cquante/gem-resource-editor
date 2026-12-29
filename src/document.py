@@ -98,6 +98,13 @@ class ImageState:
             out = out.with_props(ytext=h)
         return out
 
+    def extent(self) -> tuple[int, int]:
+        """Pixels an object needs to show it; image and text of an icon have their own places."""
+        p = self.props
+        if 'xicon' not in p:
+            return self.w, self.h
+        return max(p['xicon'] + self.w, p['xtext'] + p['wtext']), max(p['yicon'] + self.h, p['ytext'] + p['htext'])
+
     def add_level(self, planes: int, source: int, pal) -> ImageState:
         """Derive a color level from an existing one and sort it in by number of planes."""
         src = self.levels[source]
@@ -695,6 +702,11 @@ class Document:
         self.relink()
         self.notify(el)
         return el
+
+    def shown_by(self, el: Element) -> list[tuple[TreeElement, list[int]]]:
+        """Trees and the numbers of their objects showing the image."""
+        found = [(t, [o.obj for o in t.state.objects if o.ref is el]) for t in self.trees if t.state is not None and not t.gone]
+        return [e for e in found if e[1]]
 
     def why_kept(self, el: Element) -> str:
         """Why the element cannot be deleted; empty if it can."""

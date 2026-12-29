@@ -68,13 +68,13 @@ def image_files(mime: QMimeData) -> list[str]:
 
 # --------------------------------------------------------------------------- Conversion
 
-def default_size(kind: str, img: QImage) -> tuple[int, int]:
-    """The original size if it suits the kind; widths are multiples of 16."""
+def default_size(kind: str, img: QImage, room: tuple[int, int] = (640, 400)) -> tuple[int, int]:
+    """The original size if it suits the kind and, for bitmaps, the room; widths are multiples of 16."""
     w, h = img.width(), img.height()
     if kind == 'cursor':
         return 16, 16
     if kind == 'image':
-        s = min(1, 640 / w, 400 / h)
+        s = min(1, max(16, room[0] // 16 * 16) / w, max(1, room[1]) / h)
         w, h = max(1, round(w * s)), max(1, round(h * s))
     elif max(w, h) > 64:
         w = h = create.SIZE
@@ -231,13 +231,16 @@ class ImportDialog(QDialog):
     """Adjust a picture; accepting it is the confirmation to insert it."""
 
     def __init__(self, parent: QWidget | None, img: QImage, options: Options, make: Callable[[Options], list[tuple[str, QImage]]],
-                 title: str, accept: str, whole: tuple[int, int] | None = None, hows=(), depths: bool = False, rest: int = 0):
+                 title: str, accept: str, whole: tuple[int, int] | None = None, hows=(), depths: bool = False, rest: int = 0,
+                 defaults: Callable[[str], Options] | None = None):
         """
         make: the result to be shown; whole: size of the image to insert into, or the only one possible;
-        hows: ways to insert (key, text); depths: choose color levels; rest: number of pictures to follow.
+        hows: ways to insert (key, text); depths: choose color levels; rest: number of pictures to follow;
+        defaults: options to start from after another way was chosen.
         """
         super().__init__(parent)
         self.img, self.make, self.whole, self._start = img, make, whole, options
+        self.defaults = defaults
         self.setWindowTitle(title)
         lay = QVBoxLayout(self)
         row = QHBoxLayout()
@@ -250,6 +253,8 @@ class ImportDialog(QDialog):
         row.addLayout(form)
 
         self.how = self._combo(form, tr('Einfügen|Anpassungsdialog'), hows, options.how)
+        if defaults:
+            self.how.activated.connect(self._start_over)
         self.depths = self._combo(form, tr('Farbstufen'), DEPTHS if depths else (), options.depths)
         self.w, self.h = QSpinBox(), QSpinBox()
         step = 1 if whole else 16
@@ -324,6 +329,13 @@ class ImportDialog(QDialog):
                        self.contrast.value(), self.invert.isChecked(), self.cutout.isChecked(), self.tolerance.value(),
                        self.depths.currentData() or self._start.depths, how, self.rest.isChecked())
 
+    def _start_over(self, _):
+        o = self.defaults(self.how.currentData())
+        self.w.setValue(o.w)
+        self.h.setValue(o.h)
+        self.fit.setCurrentIndex(self.fit.findData(o.fit))
+        self.dither.setCurrentIndex(self.dither.findData(o.dither))
+
     def refresh(self, *_):
         """Only when the values have come to rest."""
         self._timer.start()
@@ -333,6 +345,7 @@ class ImportDialog(QDialog):
         for s in (self.w, self.h):
             s.setEnabled(not self.whole or o.how == 'float')
         self.tolerance.setEnabled(o.cutout)
+        self.depths.setEnabled(o.how in ('new', 'cicon'))
         results = self.make(o)
         for i, (text, img) in enumerate(results, 1):
             self._show(i, f'{text} · {img.width()} × {img.height()}', img)

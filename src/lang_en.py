@@ -502,7 +502,6 @@ EN = {
     'Das gewählte Bild aus einem anderen neu berechnen': 'Recalculate the chosen image from another one',
     'Datenfarbe': 'Data color',
     'Desktop': 'Desktop',
-    'Die linke obere Ecke bleibt. Die Größe der Objekte, die das Bild zeigen, ändert sich nicht mit.': 'The top left corner stays. The size of the objects showing the image does not change with it.',
     'Eigenes Bild für den ausgewählten Zustand; ohne es dunkelt das AES ab': 'Separate image for the selected state; without it the AES darkens the icon',
     'Einfügen': 'Paste',
     'Einpassen': 'Fit',
@@ -755,7 +754,6 @@ EN = {
     # Pictures from other programs
     'Anlegen': 'Create',
     'Aus Bilddatei …': 'From picture file …',
-    'Bilder auf Icons, Farb-Icons, Bitmaps oder in einen Pixel-Editor ziehen': 'Drag pictures to icons, color icons, bitmaps or into a pixel editor',
     'In „{name}“ einfügen': 'Insert into “{name}”',
     'Mauszeiger sind nur in Dateien ohne Bitmaps möglich.': 'Mouse cursors are only possible in files without bitmaps.',
     'Neuer Mauszeiger': 'New mouse cursor',
@@ -788,4 +786,9 @@ EN = {
     'Umkehren': 'Invert',
     'Weich skalieren': 'Smooth scaling',
     'Einfügen|Anpassungsdialog': 'Insert',
+    'Bilder auf Icons, Farb-Icons, Bitmaps, in einen Pixel-Editor oder auf einen Dialog ziehen': 'Drag pictures to icons, color icons, bitmaps, into a pixel editor or onto a dialog',
+    'Die linke obere Ecke bleibt.': 'The top left corner stays.',
+    'Objekte, die das Bild zeigen, mit anpassen ({n})': 'Adapt the objects showing the image ({n})',
+    'Größe an das Bild anpassen': 'Adapt size to the image',
+    '{n} Objekte angepasst; rückgängig machen lässt sich das im jeweiligen Dialog': '{n} objects adapted; this can be undone in the dialog concerned',
 }

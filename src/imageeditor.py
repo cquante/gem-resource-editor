@@ -16,7 +16,7 @@ from pathlib import Path
 from PyQt6.QtCore import QRect, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (QAction, QActionGroup, QBrush, QColor, QImage, QIcon, QKeySequence, QLinearGradient, QPainter, QPen,
                          QPixmap, QRadialGradient)
-from PyQt6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
+from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
                              QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea,
                              QSizePolicy, QSpinBox, QToolBar, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
@@ -216,6 +216,7 @@ class Preview(QWidget):
 class ImageEditor(QWidget):
     pinned = pyqtSignal()                 # first change: keep the tab
     status = pyqtSignal(str)
+    resized = pyqtSignal(int, int)        # the objects showing the image are to grow by these pixels
 
     def __init__(self, doc: Document, element: ImageElement, pal, aspect: int = 1):
         super().__init__()
@@ -788,24 +789,30 @@ class ImageEditor(QWidget):
         h.setValue(s.h)
         form.addRow(tr('Breite (Vielfaches von {n})', n=step), w)
         form.addRow(tr('Höhe'), h)
-        note = QLabel(tr('Die linke obere Ecke bleibt. Die Größe der Objekte, die das Bild zeigen, '
-                         'ändert sich nicht mit.'))
-        note.setWordWrap(True)
-        form.addRow(note)
+        form.addRow(QLabel(tr('Die linke obere Ecke bleibt.')))
+        count = sum(len(objs) for _, objs in self.doc.shown_by(self.element))
+        adapt = QCheckBox(tr('Objekte, die das Bild zeigen, mit anpassen ({n})', n=count))
+        adapt.setChecked(count > 0)
+        if count:
+            form.addRow(adapt)
         box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         box.accepted.connect(dlg.accept)
         box.rejected.connect(dlg.reject)
         form.addRow(box)
         if dlg.exec():
-            self.resize_to((w.value() + step - 1) // step * step, h.value())
+            self.resize_to((w.value() + step - 1) // step * step, h.value(), adapt.isChecked())
 
-    def resize_to(self, w: int, h: int):
+    def resize_to(self, w: int, h: int, adapt: bool = False):
+        old = self.state.extent()
         try:
             self._edit(self.state.resized(w, h))
         except ValueError as e:
             QMessageBox.warning(self, tr('Größe ändern'), str(e))
             return
         self.canvas.fit()
+        new = self.state.extent()
+        if adapt and new != old:
+            self.resized.emit(new[0] - old[0], new[1] - old[1])
 
     # ------------------------------------------------------------------ Clipboard, import, export
 

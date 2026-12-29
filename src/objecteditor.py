@@ -94,6 +94,23 @@ def encode_width(px: int, cell: int, screen: int) -> int:
     return v
 
 
+def grow_objects(doc: Document, el, dw: int, dh: int, mode) -> int:
+    """An image has a new size: change the objects showing it by as many pixels. Returns their number."""
+    count = 0
+    for tree, objs in doc.shown_by(el):
+        state, cells = tree.state, (mode.font.width, mode.font.height)
+        for n in objs:
+            w, h = objinfo.pixels(state.get(n), *cells, mode.width)[2:]
+            changes = {'w': encode_width(max(1, w + dw), cells[0], mode.width)} if dw else {}
+            if dh:
+                changes['h'] = encode(max(1, h + dh), cells[1])
+            state = state.with_obj(n, **changes)
+        if state != tree.state:
+            doc.edit(tree, state)
+            count += len(objs)
+    return count
+
+
 def arranged(rects: dict[int, Geometry], ref: int, how: str) -> dict[int, tuple[float, float]]:
     """New positions on the screen: aligned with `ref`, or with equal gaps between the outermost objects."""
     if how in ('hspace', 'vspace'):
@@ -478,6 +495,8 @@ class ObjectEditor(QWidget):
             how, icon, text = entry
             a = self.align_actions[how] = action(icon, tr(text), None, lambda h=how: self.align(h))
             self.align_menu.addAction(a)
+        self.a_fit = QAction(tr('Größe an das Bild anpassen'), self)
+        self.a_fit.triggered.connect(self.fit_to_image)
         self.a_order = QAction(tr('Nach Baumreihenfolge neu nummerieren'), self)
         self.a_order.triggered.connect(lambda: self.restructure(in_order(self.state)))
         self.add_button = QToolButton()
@@ -1089,6 +1108,9 @@ class ObjectEditor(QWidget):
         m.addActions([*self.actions_, self.a_all])
         if self._others:
             m.addMenu(self.align_menu)
+        if any(self._extent(n) for n in self.selection()):
+            self.a_fit.setEnabled(self._fitted() != self.state)
+            m.addAction(self.a_fit)
         if self.element.kind != 'menu':
             m.addSeparator()
             m.addAction(self.a_order)
@@ -1115,11 +1137,53 @@ class ObjectEditor(QWidget):
         self.restructure(insert(state, parent, [replace(new, x=x, y=y)], pos), new.src)
 
     def add_image(self, typ: int, el):
+        self.add(self._image_object(typ, el))
+
+    def _image_object(self, typ: int, el) -> ObjState:
+        mode, (w, h) = self.screen()[0], el.state.extent()
+        return ObjState(0, typ, 0, 0, 0, 0, 0, encode_width(w, mode.font.width, mode.width), encode(h, mode.font.height), ref=el)
+
+    def can_place(self) -> bool:
+        return self.element.kind == 'dialog' and self.element.regular and self.state.get(0) is not None
+
+    def _box_at(self, at: tuple[int, int]) -> tuple[int, Geometry]:
+        """The innermost box at a pixel of the drawing, otherwise the root, and its place there."""
+        key = self.canvas.r.hit(*at) if self.canvas.r and self.canvas.r.hit and min(at) >= 0 else None
+        box = self._number(key) or 0
+        while box and self.state.get(box).type not in CONTAINERS:
+            box = self.parents[box]
+        return box, self.canvas.rects[self.objects()[box].index]
+
+    def room_at(self, at: tuple[int, int]) -> tuple[int, int]:
+        return self._box_at(at)[1][2:]
+
+    def place_image(self, el, at: tuple[int, int]):
+        """New object for the image, centered at a pixel of the drawing, in the box found there."""
+        parent, box = self._box_at(at)
         font = self.screen()[0].font
-        w, h, p = el.state.w, el.state.h, el.state.props
-        if typ != 23:                                          # image and text of an icon have their own places
-            w, h = max(p['xicon'] + w, p['xtext'] + p['wtext']), max(p['yicon'] + h, p['ytext'] + p['htext'])
-        self.add(ObjState(0, typ, 0, 0, 0, 0, 0, encode(w, font.width), encode(h, font.height), ref=el))
+        new = self._image_object({kind: typ for kind, typ, _ in IMAGE_OBJECTS}[el.kind], el)
+        pos = []
+        for a, start, room, size, step in zip(at, box, box[2:], el.state.extent(), self._steps()):
+            v = round((a - start - size / 2) / step) * step
+            pos.append(max(0, min(v, (room - size) // step * step)))
+        new = replace(new, x=encode(pos[0], font.width), y=encode(pos[1], font.height))
+        self.restructure(insert(self.state, parent, [new]), new.src)
+
+    def _extent(self, obj: int) -> tuple[int, int] | None:
+        """Size of the image an object shows."""
+        ref = self.state.get(obj).ref
+        return ref.state.extent() if getattr(ref, 'kind', '') in ('image', 'icon', 'cicon') and ref.state is not None else None
+
+    def _fitted(self) -> TreeState:
+        state = self.state
+        for n in self.selection():
+            size = self._extent(n)
+            if size:
+                state = self._placed(state, n, (*self.geometry_of(n)[:2], *size))
+        return state
+
+    def fit_to_image(self):
+        self._store(self._fitted())
 
     def add_entry(self, text: bytes | None):
         self.restructure(*self.menu().add_item(self.current, text))

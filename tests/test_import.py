@@ -16,6 +16,7 @@ app = QApplication.instance() or QApplication(['test'])
 import create  # noqa: E402
 import editor  # noqa: E402
 import imageimport  # noqa: E402
+import objecteditor  # noqa: E402
 from document import Document  # noqa: E402
 from imageimport import ImportDialog, Options, prepare, quantize  # noqa: E402
 
@@ -184,6 +185,10 @@ class DragAndDrop(unittest.TestCase):
             self.assertIs(self.w.tabs.currentWidget().element, self.w.doc.of_kind(kind)[-1])
         self.assertTrue(self.drop(self.files((20, 20)), self.at(('icon', 0))))      # an element stands for its category
         self.assertEqual((self.count('icon'), len(self.dialogs)), (3, 4))
+        self.w.open_key(('menu', 1))
+        app.processEvents()
+        c = self.w.tabs.currentWidget().canvas
+        self.assertFalse(self.drop(self.files((20, 20)), c.mapTo(self.w, QPoint(5, 5))))     # nothing for a menu
         for key in (('category', 'dialog'), ('category', 'string'), ('file',), ('category', 'cursor')):
             self.assertFalse(self.drop(self.files((20, 20)), self.at(key)), key)
         self.assertEqual(len(self.dialogs), 4)
@@ -259,6 +264,77 @@ class DragAndDrop(unittest.TestCase):
         self.w.create('icon')
         self.w.tabs.currentWidget().insert_image(picture(60, 60))
         self.assertEqual(self.dialogs[-1].options().how, 'replace')
+
+    def test_into_a_dialog(self):
+        self.w.open_key(('dialog', 0))
+        app.processEvents()
+        ed, doc = self.w.tabs.currentWidget(), self.w.doc
+        c, before, count = ed.canvas, ed.state, {k: self.count(k) for k in ('icon', 'cicon', 'image')}
+        root = c.rects[ed.objects()[0].index]
+        spot = lambda x, y: c.mapTo(self.w, QPoint(root[0] + x, root[1] + y))
+        self.adjust = lambda dlg: False
+        self.drop(self.files((32, 32)), spot(100, 140))
+        self.assertEqual((ed.state, doc.modified), (before, False))
+        self.adjust = lambda dlg: True
+        self.assertTrue(self.drop(self.files((32, 32)), spot(105, 140)))
+        o = ed.state.get(ed.current)
+        self.assertIs(self.w.tabs.currentWidget(), ed)
+        self.assertEqual((o.obj, o.type, o.ref), (len(before.objects), 33, doc.of_kind('cicon')[-1]))
+        self.assertEqual(ed.geometry_of(o.obj), (88, 128, 32, 32))       # centered, on characters
+        self.assertFalse(any('hinaus' in line for line in ed.notes.text().split()))
+
+        def as_image(dlg):
+            self.assertEqual(dlg.depths.isEnabled(), '1/2' in dlg.windowTitle())     # the choice is kept
+            dlg.how.setCurrentIndex(0)
+            dlg.how.activated.emit(0)
+            dlg.show_result()
+            self.assertFalse(dlg.depths.isEnabled())
+            return True
+        self.adjust = as_image
+        self.drop(self.files((60, 40), (60, 40)), spot(5, 5))            # not beyond the edge
+        a, b = ed.state.objects[-2:]
+        self.assertEqual((a.type, ed.geometry_of(a.obj)), (23, (0, 0, 64, 40)))
+        self.assertEqual((b.type, ed.geometry_of(b.obj)[0]), (23, 0))
+        self.assertGreater(ed.geometry_of(b.obj)[1], 0)
+        self.assertEqual({k: self.count(k) - n for k, n in count.items()}, {'icon': 0, 'cicon': 1, 'image': 2})
+        state = ed.state
+        self.assertTrue(self.w.save())
+        self.assertEqual(common.plain(Document(doc.path).of_kind('dialog')[0].state), common.plain(state))
+        self.drop(self.files((3000, 2000)), spot(100, 100))              # no larger than the dialog
+        g = ed.geometry_of(ed.current)
+        self.assertTrue(g[0] + g[2] <= root[2] and g[1] + g[3] <= root[3], g)
+        ed.add(objecteditor.new_object(20, doc))                         # into the box under the mouse
+        box = ed.current
+        ed._store(ed._placed(ed.state, box, (160, 32, 128, 96)))
+        self.adjust = lambda dlg: True
+        r = c.rects[ed.objects()[box].index]
+        self.drop(self.files((16, 16)), c.mapTo(self.w, QPoint(r[0] + 100, r[1] + 80)))
+        self.assertEqual(ed.state.parent(ed.current), box)
+
+    def test_objects_follow_the_image(self):
+        self.w.open_key(('dialog', 0))
+        app.processEvents()
+        dialog = self.w.tabs.currentWidget()
+        n = next(o.obj for o in dialog.state.objects if o.type == 23)
+        before, old = dialog.state, dialog.geometry_of(n)
+        ref = before.get(n).ref
+        self.w.open_key(('image', ref.index))
+        ed = self.w.tabs.currentWidget()
+        w, h = ed.state.w, ed.state.h
+        ed.resize_to(w + 16, h + 8)
+        self.assertEqual(dialog.state, before)                           # only on request
+        self.w.undo()
+        ed.resize_to(w + 16, h + 8, True)
+        self.assertEqual(dialog.geometry_of(n), (*old[:2], old[2] + 16, old[3] + 8))
+        self.w.open_key(('dialog', 0))
+        self.w.undo()
+        self.assertEqual(dialog.state, before)
+        dialog.select(n)
+        dialog.fit_to_image()
+        self.assertEqual(dialog.geometry_of(n)[2:], (w + 16, h + 8))
+        self.assertEqual(dialog._fitted(), dialog.state)
+        dialog.select(1)                                                 # no image: nothing to adapt to
+        self.assertEqual((dialog._extent(1), dialog._fitted()), (None, dialog.state))
 
     def test_picture_without_file(self):
         mime = QMimeData()

@@ -88,6 +88,9 @@ Gradients run from the first to the second color, from the point where the drag 
 the selection or, without one, the connected area under the starting point. In-between shades are taken from the
 palette and dithered; the button next to the selection tool turns this off.
 
+“Resize …” adapts the objects showing the image on request, by as many pixels as the image grows or shrinks. “Adapt size to
+the image” in the context menu of a dialog gives the selected objects exactly the size of their image.
+
 ### Pictures from other programs
 
 Drag a picture from the file manager or a web browser onto “Icons”, “Color icons” or “Bitmaps” in the tree, or into the
@@ -95,6 +98,9 @@ overview of such a category, and it becomes a new element. Dropped into a pixel 
 a dialog shows the result and lets you choose size, fit, dithering, brightness and contrast, make the background
 transparent, and pick the color depths of a color icon; “Cancel” changes nothing. Several pictures at once are shown one
 after the other, or all converted like the first one.
+
+Dropped onto a dialog, the picture becomes a new bitmap, icon or color icon, as chosen, and at once an object showing it,
+in the box under the mouse. Undo in the dialog removes the object; the image stays in the tree and can be deleted there.
 
 In the pixel editor the picture becomes a movable cutout, or replaces the whole image, for color icons also in all color
 depths at once (images of their own for “selected” are dropped then). “From picture file …” in the context menu of a
