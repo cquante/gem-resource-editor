@@ -1,0 +1,259 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Christian Quante
+"""
+Pixel images for editing and the operations on them, independent of the user interface.
+
+Pix holds one byte of image value per pixel (register number or 0/1) and, if the image has a
+mask, one byte of mask (0/1). Drawing uses a “pen”:
+  number from 0  image value; in the combined mode this also sets the mask
+  CLEAR          transparent: image value 0, mask cleared
+The mode determines what a pen changes: 'both', 'data' (image only) or 'mask' (mask only).
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass
+from typing import Callable, Iterable
+
+from rsc import Bitmap
+
+CLEAR = -1
+MODES = ('both', 'data', 'mask')
+Rect = tuple[int, int, int, int]            # x0, y0, x1, y1 (end exclusive)
+
+_BIT = [bytes(0x31 if v >> p & 1 else 0x30 for v in range(256)) for p in range(8)]
+
+
+def stride_of(w: int) -> int:
+    return (w + 15) // 16 * 2
+
+
+def pack(values: bytes, w: int, h: int, planes: int, stride: int) -> bytes:
+    """Image values -> bit planes in standard format."""
+    out = bytearray()
+    pad = stride * 8
+    for p in range(planes):
+        bits = values.translate(_BIT[p])
+        for y in range(h):
+            out += int(bits[y * w:(y + 1) * w].ljust(pad, b'0'), 2).to_bytes(stride, 'big')
+    return bytes(out)
+
+
+def unpack(bm: Bitmap) -> bytes:
+    return bytes(bm.values)
+
+
+@dataclass(eq=False)
+class Pix:
+    w: int
+    h: int
+    data: bytearray
+    mask: bytearray | None = None
+
+    @classmethod
+    def blank(cls, w: int, h: int, masked: bool) -> Pix:
+        return cls(w, h, bytearray(w * h), bytearray(w * h) if masked else None)
+
+    def copy(self) -> Pix:
+        return Pix(self.w, self.h, self.data[:], None if self.mask is None else self.mask[:])
+
+    def same(self, other: Pix) -> bool:
+        return (self.w, self.h, self.data, self.mask) == (other.w, other.h, other.data, other.mask)
+
+    def visible(self, i: int) -> bool:
+        return bool(self.data[i] or (self.mask is not None and self.mask[i]))
+
+    def pen_at(self, x: int, y: int, mode: str = 'both') -> int:
+        i = y * self.w + x
+        if mode == 'mask' and self.mask is not None:
+            return 1 if self.mask[i] else CLEAR
+        if mode == 'data':
+            return self.data[i]
+        return self.data[i] if self.visible(i) else CLEAR
+
+    def put(self, x: int, y: int, pen: int, mode: str = 'both') -> None:
+        if 0 <= x < self.w and 0 <= y < self.h:
+            i = y * self.w + x
+            if mode != 'mask' or self.mask is None:
+                self.data[i] = max(pen, 0)
+            if mode != 'data' and self.mask is not None:
+                self.mask[i] = pen >= 0
+
+    def crop(self, r: Rect) -> Pix:
+        x0, y0, x1, y1 = r
+        out = Pix.blank(x1 - x0, y1 - y0, self.mask is not None)
+        for y in range(max(y0, 0), min(y1, self.h)):
+            for x in range(max(x0, 0), min(x1, self.w)):
+                i, o = y * self.w + x, (y - y0) * out.w + x - x0
+                out.data[o] = self.data[i]
+                if self.mask is not None:
+                    out.mask[o] = self.mask[i]
+        return out
+
+    def paste(self, src: Pix, px: int, py: int) -> None:
+        """Paste; transparent pixels of the source leave the background alone."""
+        for y in range(src.h):
+            for x in range(src.w):
+                i = y * src.w + x
+                if not src.visible(i) or not (0 <= x + px < self.w and 0 <= y + py < self.h):
+                    continue
+                o = (y + py) * self.w + x + px
+                self.data[o] = src.data[i]
+                if self.mask is not None:
+                    self.mask[o] = src.mask[i] if src.mask is not None else 1
+
+    def clear(self, r: Rect) -> None:
+        for y in range(r[1], r[3]):
+            for x in range(r[0], r[2]):
+                self.put(x, y, CLEAR)
+
+    def _remap(self, w: int, h: int, source: Callable[[int, int], int]) -> Pix:
+        idx = [source(x, y) for y in range(h) for x in range(w)]
+        return Pix(w, h, bytearray(self.data[i] for i in idx),
+                   None if self.mask is None else bytearray(self.mask[i] for i in idx))
+
+    def flip_h(self) -> Pix:
+        return self._remap(self.w, self.h, lambda x, y: y * self.w + self.w - 1 - x)
+
+    def flip_v(self) -> Pix:
+        return self._remap(self.w, self.h, lambda x, y: (self.h - 1 - y) * self.w + x)
+
+    def rotate(self) -> Pix:
+        """90° clockwise."""
+        return self._remap(self.h, self.w, lambda x, y: (self.h - 1 - x) * self.w + y)
+
+    def shift(self, dx: int, dy: int) -> Pix:
+        """Shift; whatever leaves at one edge re-enters at the opposite one."""
+        return self._remap(self.w, self.h, lambda x, y: (y - dy) % self.h * self.w + (x - dx) % self.w)
+
+
+# --------------------------------------------------------------------------- Shapes
+
+def line(x0: int, y0: int, x1: int, y1: int) -> list[tuple[int, int]]:
+    out = []
+    dx, dy = abs(x1 - x0), -abs(y1 - y0)
+    sx, sy = 1 if x0 < x1 else -1, 1 if y0 < y1 else -1
+    err = dx + dy
+    while True:
+        out.append((x0, y0))
+        if (x0, y0) == (x1, y1):
+            return out
+        e2 = 2 * err
+        if e2 >= dy:
+            err += dy
+            x0 += sx
+        if e2 <= dx:
+            err += dx
+            y0 += sy
+
+
+def rectangle(x0: int, y0: int, x1: int, y1: int, filled: bool) -> set[tuple[int, int]]:
+    x0, x1, y0, y1 = min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1)
+    return {(x, y) for y in range(y0, y1 + 1) for x in range(x0, x1 + 1)
+            if filled or x in (x0, x1) or y in (y0, y1)}
+
+
+def ellipse(x0: int, y0: int, x1: int, y1: int, filled: bool) -> set[tuple[int, int]]:
+    """Ellipse fitted exactly into the rectangle (after A. Zingl), also for even diameters."""
+    x0, x1, y0, y1 = min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1)
+    top = y0
+    a, b = x1 - x0, y1 - y0
+    b1 = b & 1
+    dx, dy = 4 * (1 - a) * b * b, 4 * (b1 + 1) * a * a
+    err = dx + dy + b1 * a * a
+    y0 += (b + 1) // 2
+    y1 = y0 - b1
+    a8, b8 = 8 * a * a, 8 * b * b
+    out: set[tuple[int, int]] = set()
+    while True:
+        out |= {(x1, y0), (x0, y0), (x0, y1), (x1, y1)}
+        e2 = 2 * err
+        if e2 <= dy:
+            y0 += 1
+            y1 -= 1
+            dy += a8
+            err += dy
+        if e2 >= dx or 2 * err > dy:
+            x0 += 1
+            x1 -= 1
+            dx += b8
+            err += dx
+        if x0 > x1:
+            break
+    while y0 - y1 <= b and y1 >= top:                      # flat ellipses: add the tips
+        out |= {(x0 - 1, y0), (x1 + 1, y0), (x0 - 1, y1), (x1 + 1, y1)}
+        y0 += 1
+        y1 -= 1
+    out = {(x, y) for x, y in out if top <= y <= top + b}
+    if filled:
+        rows: dict[int, list[int]] = {}
+        for x, y in out:
+            rows.setdefault(y, []).append(x)
+        out = {(x, y) for y, xs in rows.items() for x in range(min(xs), max(xs) + 1)}
+    return out
+
+
+def flood(pix: Pix, x: int, y: int, mode: str = 'both') -> set[tuple[int, int]]:
+    """Connected area of equal contents (across edges, not corners)."""
+    want = pix.pen_at(x, y, mode)
+    seen = {(x, y)}
+    todo = deque(seen)
+    while todo:
+        cx, cy = todo.popleft()
+        for p in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
+            if p not in seen and 0 <= p[0] < pix.w and 0 <= p[1] < pix.h and pix.pen_at(*p, mode) == want:
+                seen.add(p)
+                todo.append(p)
+    return seen
+
+
+def auto_mask(pix: Pix, border: bool = False) -> Pix:
+    """
+    Mask from the image: value 0 reachable from the edge becomes transparent, everything
+    else (including enclosed areas) opaque. border: add a margin of one pixel.
+    """
+    out = pix.copy()
+    w, h = pix.w, pix.h
+    outside: set[tuple[int, int]] = set()
+    edge: Iterable[tuple[int, int]] = ([(x, y) for x in range(w) for y in (0, h - 1)]
+                                       + [(x, y) for y in range(h) for x in (0, w - 1)])
+    for x, y in edge:
+        if pix.data[y * w + x] == 0 and (x, y) not in outside:
+            outside |= flood(pix, x, y, 'data')
+    out.mask = bytearray((x, y) not in outside for y in range(h) for x in range(w))
+    if border:
+        solid = out.mask[:]
+        for y in range(h):
+            for x in range(w):
+                if solid[y * w + x]:
+                    for ny in range(max(0, y - 1), min(h, y + 2)):
+                        for nx in range(max(0, x - 1), min(w, x + 2)):
+                            out.mask[ny * w + nx] = 1
+    return out
+
+
+# --------------------------------------------------------------------------- Colors
+
+def distance(a: int, b: int) -> int:
+    dr, dg, db = (a >> 16) - (b >> 16), (a >> 8 & 255) - (b >> 8 & 255), (a & 255) - (b & 255)
+    return 3 * dr * dr + 6 * dg * dg + db * db
+
+
+def nearest(rgb: int, colors: list[int]) -> int:
+    return min(range(len(colors)), key=lambda i: distance(rgb, colors[i]))
+
+
+def convert(pix: Pix, source: list[int], target: list[int], masked: bool) -> Pix:
+    """Convert to the colors of another image; without a mask, value 0 becomes transparent."""
+    table = {}
+    out = Pix.blank(pix.w, pix.h, masked)
+    for i, v in enumerate(pix.data):
+        if not pix.visible(i):
+            continue
+        if v not in table:
+            table[v] = nearest(source[v], target)
+        out.data[i] = table[v]
+        if masked:
+            out.mask[i] = 1
+    return out

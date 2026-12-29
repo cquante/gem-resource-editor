@@ -1,0 +1,2 @@
+# The only dependency of the editor (Debian/Ubuntu alternatively: sudo apt install python3-pyqt6)
+PyQt6>=6.4

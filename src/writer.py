@@ -1,0 +1,331 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Christian Quante
+"""
+Working changes into an RSC file.
+
+The file is not rebuilt but changed selectively: whatever keeps its length is replaced in
+place. If a length changes, the rest of the file moves, and all references across that
+position are adjusted. This preserves the order, unknown data and the peculiarities of
+other editors.
+
+If several blocks share the same image data (such as a common mask), the changed block gets
+its own copy; the others stay as they are.
+"""
+
+from __future__ import annotations
+
+import struct
+
+import filemap
+import rsc
+from i18n import tr
+from pixels import pack, stride_of
+from rsc import (HEADER_FIELDS, INDIRECT, SIZEOF_BITBLK, SIZEOF_CICON, SIZEOF_ICONBLK, SIZEOF_OBJECT,
+                 SIZEOF_TEDINFO, Reader, RscError)
+
+NIL = 0xFFFFFFFF
+PLAIN_SPEC = (20, 25, 27, 33)           # ob_spec is not a reference: G_BOX, G_IBOX, G_BOXCHAR, G_CICON
+OFFSET_FIELDS = HEADER_FIELDS[1:10] + ('rssize',)
+TEXT_SIZE = 12                          # room for the text of a color icon
+
+
+class WriteError(Exception):
+    """The change does not fit into this file."""
+
+
+class Patcher:
+    def __init__(self, data: bytes):
+        self.data = bytearray(data)
+        self.parse()
+
+    def parse(self) -> None:
+        self.res = rsc.parse(bytes(self.data))
+        self.h = self.res.header
+        self.little = self.res.endian.startswith('Little')
+        self.r = Reader(bytes(self.data), self.little)
+
+    # ------------------------------------------------------------------ Building blocks
+
+    def pack(self, fmt: str, *values: int) -> bytes:
+        return struct.pack(('<' if self.little else '>') + fmt, *values)
+
+    def poke(self, o: int, raw: bytes) -> None:
+        self.r.check(o, len(raw))
+        self.data[o:o + len(raw)] = raw
+        self.r = Reader(bytes(self.data), self.little)
+
+    def swap(self, bits: bytes, stride: int) -> bytes:
+        """PC GEM stores image words byte-swapped (as in Reader.bitmap)."""
+        if not self.little or stride % 2:
+            return bits
+        out = bytearray(bits)
+        out[0::2], out[1::2] = bits[1::2], bits[0::2]
+        return bytes(out)
+
+    def blocks(self, table: str, count: str, size: int, obj_type: int) -> set[int]:
+        """Positions of all structures of one kind: the table and whatever objects refer to outside it."""
+        out = {self.h[table] + i * size for i in range(self.h[count])}
+        return out | {o.spec for o in self.res.objects if o.type == obj_type and 0 < o.spec <= self.r.len - size}
+
+    def pointers(self) -> dict[int, tuple[int, int]]:
+        """All references of the file: position -> (size in bytes, value)."""
+        h, r = self.h, self.r
+        out: dict[int, tuple[int, int]] = {}
+        for i, name in enumerate(HEADER_FIELDS):
+            if name in OFFSET_FIELDS:
+                loc, size = (4 + 4 * (i - 1), 4) if self.res.large else (2 * i, 2)
+                out[loc] = (size, h[name])
+
+        def add(loc: int):
+            if 0 < loc <= r.len - 4:
+                out[loc] = (4, r.l(loc))
+
+        for o in self.res.objects:
+            if o.flags & INDIRECT:
+                add(o.offset + 12)
+                if o.type not in PLAIN_SPEC:
+                    add(o.raw_spec)
+            elif o.type not in PLAIN_SPEC:
+                add(o.offset + 12)
+        teds = {h['tedinfo'] + i * SIZEOF_TEDINFO for i in range(h['nted'])}
+        for base in teds | {o.ted.offset for o in self.res.objects if o.ted is not None}:
+            for k in (0, 4, 8):
+                add(base + k)
+        for base in self.blocks('iconblk', 'nib', SIZEOF_ICONBLK, rsc.G_ICON):
+            for k in (0, 4, 8):
+                add(base + k)
+        frimg = {r.l(h['frimg'] + 4 * i) for i in range(h['nimages'])}
+        for base in self.blocks('bitblk', 'nbb', SIZEOF_BITBLK, rsc.G_IMAGE) | frimg:
+            add(base)
+        for table, count in (('trindex', 'ntree'), ('frstr', 'nstring'), ('frimg', 'nimages')):
+            for i in range(h[count]):
+                add(h[table] + 4 * i)
+        if self.res.extended:
+            for k in range(16):
+                loc = h['rssize'] + 4 * k
+                if loc + 4 > r.len or (k and r.l(loc) == 0):
+                    break
+                add(loc)
+        return out
+
+    def splice(self, start: int, old_len: int, new: bytes):
+        """
+        Replace data[start:start+old_len] and adjust all references behind it.
+        Returns a function that converts an old position into the new one.
+        """
+        new += bytes((len(new) - old_len) % 2)               # everything behind it stays at even addresses
+        end, delta = start + old_len, len(new) - old_len
+        limit = len(self.data)
+
+        def moved(o: int) -> int:
+            return o + delta if o >= end else o
+
+        if delta:
+            pointers = self.pointers()
+            self.data[start:end] = new
+            for loc, (size, value) in pointers.items():
+                if start <= loc < end and old_len:
+                    continue
+                target = value + delta if end <= value <= limit and value != NIL else value
+                if size == 2 and target > 0xFFFF:
+                    raise WriteError(tr('Die Datei würde größer als 64 KB. Das Standardformat kann nur '
+                                        '16-Bit-Offsets im Kopf speichern.'))
+                at = moved(loc)
+                self.data[at:at + size] = self.pack('H' if size == 2 else 'I', target)
+            self.parse()
+        else:
+            self.poke(start, new)
+        return moved
+
+    def shared(self, ptr: int, start: int, end: int) -> bool:
+        """Does anything other than the reference at `ptr` use these bytes?"""
+        r, h = self.r, self.h
+        used: list[tuple[int, int, int]] = []                # reference, start, end
+
+        def text(loc: int):
+            o = r.l(loc)
+            if 0 < o < r.len:
+                stop = r.data.find(b'\0', o)
+                used.append((loc, o, stop + 1 if stop >= 0 else r.len))
+
+        for b in self.blocks('iconblk', 'nib', SIZEOF_ICONBLK, rsc.G_ICON):
+            n = stride_of(r.w(b + 22)) * r.w(b + 24)
+            used += [(b, r.l(b), r.l(b) + n), (b + 4, r.l(b + 4), r.l(b + 4) + n)]
+            text(b + 8)
+        frimg = {r.l(h['frimg'] + 4 * i) for i in range(h['nimages'])}
+        for b in self.blocks('bitblk', 'nbb', SIZEOF_BITBLK, rsc.G_IMAGE) | frimg:
+            used.append((b, r.l(b), r.l(b) + r.w(b + 4) * r.w(b + 6)))
+        for i in range(h['nstring']):
+            text(h['frstr'] + 4 * i)
+        for o in self.res.objects:
+            if o.text is not None:
+                used.append((-1, o.spec, o.spec + len(o.text) + 1))
+            if o.ted is not None:
+                for k in (0, 4, 8):
+                    text(o.ted.offset + k)
+        if any(loc != ptr and a < end and start < b for loc, a, b in used):
+            return True
+        # overlap with structures (broken or nested files)
+        fm = filemap.build(self.res, bytes(self.data))
+        return any(g.start < end and start < g.end and g.cat not in ('image', 'string', 'pad', 'unused')
+                   for g in fm.regions)
+
+    def put(self, ptr: int, old_len: int, new: bytes):
+        """Replace the data behind the reference at `ptr`; shared data gets a new copy."""
+        start = self.r.l(ptr)
+        same = lambda o: o
+        if start and bytes(self.data[start:start + old_len]) == new:
+            return same
+        if start and not self.shared(ptr, start, start + old_len):
+            return self.splice(start, old_len, new)
+        at = self.h['rssize']
+        pad = at % 2
+        moved = self.splice(at, 0, bytes(pad) + new)
+        self.poke(moved(ptr), self.pack('I', at + pad))
+        return moved
+
+    # ------------------------------------------------------------------ Image blocks
+
+    def icon_words(self, state) -> bytes:
+        p = state.props
+        words = (p['fg'] << 12 | p['bg'] << 8 | p['char'], p['xchar'], p['ychar'], p['xicon'], p['yicon'],
+                 state.w, state.h, p['xtext'], p['ytext'], p['wtext'], p['htext'])
+        return self.pack('11H', *(v & 0xFFFF for v in words))
+
+    def write_icon(self, o: int, state):
+        moves = []
+        w, h = self.r.w(o + 22), self.r.w(o + 24)
+        old = stride_of(w) * h
+        stride = stride_of(state.w)
+        lv = state.levels[0]
+        text = self.r.raw(self.r.l(o + 8), 64)
+
+        def put(field: int, old_len: int, new: bytes):
+            nonlocal o
+            m = self.put(o + field, old_len, new)
+            moves.append(m)
+            o = m(o)
+
+        for field, values in ((4, lv.data), (0, lv.mask)):
+            put(field, old, self.swap(pack(values, state.w, state.h, 1, stride), stride))
+        if state.props['text'] != text:
+            put(8, len(text) + 1, (state.props['text'] + b'\0').ljust(len(text) + 1, b'\0'))
+        self.poke(o + 12, self.icon_words(state))
+        return moves
+
+    def write_image(self, o: int, state):
+        old = self.r.w(o + 4) * self.r.w(o + 6)
+        if state.kind == 'cursor':
+            wb, h, bits = 2, 37, state.cursor_bits()
+        else:
+            wb, h = state.w // 8, state.h
+            bits = pack(state.levels[0].data, state.w, h, 1, wb)
+        m = self.put(o, old, self.swap(bits, wb))
+        o = m(o)
+        self.poke(o + 4, self.pack('HH', wb, h))
+        if state.kind == 'image':
+            self.poke(o + 12, self.pack('H', self.r.w(o + 12) & ~15 | state.props['color']))
+        return [m]
+
+    def write_cicon(self, index: int, state):
+        it = next(i for g in self.res.groups for i in g.items if i.cicon_index == index)
+        r, start = self.r, it.offset
+        stride = stride_of(state.w)
+        pb = stride * state.h
+        old_pb = stride_of(it.w) * it.h
+        text = state.props['text']
+        if len(text) >= TEXT_SIZE and text != it.text_raw:
+            raise WriteError(tr('Der Text eines Farb-Icons darf höchstens {n} Zeichen lang sein', n=TEXT_SIZE - 1))
+        at = start + SIZEOF_ICONBLK + 4 + 2 * old_pb
+        text12 = r.data[at:at + TEXT_SIZE] if text == it.text_raw else text.ljust(TEXT_SIZE, b'\0')
+
+        bits = lambda v, planes: self.swap(pack(v, state.w, state.h, planes, stride), stride)
+        mono, colour = state.levels[0], state.levels[1:]
+        out = bytearray(r.data[start:start + 12] + self.icon_words(state) + self.pack('I', len(colour)))
+        out += bits(mono.data, 1) + bits(mono.mask, 1) + text12
+        for i, lv in enumerate(colour):
+            head = bytearray(lv.head)
+            head[0:2] = self.pack('H', lv.planes)
+            # The AES checks: sel_data not 0 = image for “selected” follows, next_res 1 = another level follows
+            for pos, want in ((10, lv.has_selected), (18, i + 1 < len(colour))):
+                if any(head[pos:pos + 4]) != want:
+                    head[pos:pos + 4] = self.pack('I', int(want))
+            out += head
+            if lv.raw is not None:
+                for bm in (lv.raw.data, lv.raw.mask, lv.raw.sel_data, lv.raw.sel_mask):
+                    if bm is not None:
+                        out += self.swap(bm.bits, stride)
+                continue
+            out += bits(lv.data, lv.planes) + bits(lv.mask, 1)
+            if lv.sel_data is not None:
+                out += bits(lv.sel_data, lv.planes) + bits(lv.sel_mask, 1)
+        assert pb * 2 + SIZEOF_ICONBLK + 4 + TEXT_SIZE + SIZEOF_CICON * len(colour) <= len(out)
+        return [self.splice(start, it.end - start, bytes(out))]
+
+    # ------------------------------------------------------------------ Texts
+
+    def put_text(self, ptr: int, text: bytes, old_size: int = 0, size: int = 0):
+        """
+        Replace the string behind the reference at `ptr`. size: length of the buffer including NUL
+        that a program expects there (te_txtlen); old_size: the previous value.
+        """
+        start = self.r.l(ptr)
+        old = self.r.cstr(start) if start else b''
+        if start == 0 and not text:
+            return lambda o: o
+        exact = len(old) + 1
+        room = max(exact, old_size)
+        if room > exact and (start + room > len(self.data) or self.shared(ptr, start, start + room)):
+            room = exact                                      # the buffer was only claimed
+        want = max(len(text) + 1, size)
+        if text == old and want <= room:
+            return lambda o: o
+        moved = self.put(ptr, room if start else 0, text.ljust(want, b'\0'))
+        self.parse()
+        return moved
+
+    def write_string(self, index: int, state):
+        return [self.put_text(self.h['frstr'] + 4 * index, state.text)]
+
+    def write_ted(self, o: int, state):
+        old = rsc.read_tedinfo(self.r, o)
+        moves = []
+        for field, text, before, size in (
+                (0, state.text, old.txtlen, state.txtlen if state.txtlen != old.txtlen or state.text != old.text else 0),
+                (4, state.template, old.tmplen,
+                 state.tmplen if state.tmplen != old.tmplen or state.template != old.template else 0),
+                (8, state.valid, 0, 0)):
+            m = self.put_text(o + field, text, before, size)
+            moves.append(m)
+            o = m(o)
+        self.poke(o + 12, self.pack('8H', *(v & 0xFFFF for v in (
+            state.font, state.fontid, state.just, state.color, state.fontsize, state.thickness,
+            state.txtlen, state.tmplen))))
+        return moves
+
+    def finish(self) -> bytes:
+        return bytes(self.data)
+
+
+def apply(data: bytes, elements) -> bytes:
+    """Work in all changed elements."""
+    p = Patcher(data)
+    where = {id(e): e.offset for e in elements if e.kind not in ('cicon', 'string', 'alert')}
+    try:
+        for e in elements:
+            if e.kind == 'cicon':
+                moves = p.write_cicon(e.cicon_index, e.state)
+            elif e.kind in ('string', 'alert'):
+                moves = p.write_string(e.index, e.state)
+            elif e.kind == 'ted':
+                moves = p.write_ted(where[id(e)], e.state)
+            elif e.kind == 'icon':
+                moves = p.write_icon(where[id(e)], e.state)
+            else:
+                moves = p.write_image(where[id(e)], e.state)
+            for m in moves:
+                where = {k: m(o) for k, o in where.items()}
+            p.parse()
+    except (RscError, struct.error) as err:
+        raise WriteError(str(err)) from err
+    return p.finish()

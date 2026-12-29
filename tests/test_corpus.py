@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Real RSC files from $RSC_CORPUS: change and cross-check, in memory only, spread over several processes."""
+import hashlib
+import os
+import random
+import unittest
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+import common
+import rsc
+from document import Document, TextState
+from writer import WriteError
+
+
+def check(path: str) -> str:
+    """Empty if everything is right, otherwise the complaint."""
+    try:
+        doc = Document(path)
+    except rsc.RscError:
+        return ''
+    data = doc.data
+    if doc.build() != data:
+        return 'unverändert nicht identisch'
+    before = common.content(data)
+    for what in ('pixel', 'resize', 'level'):
+        doc = Document(path)
+        els = [e for e in doc.images if e.state is not None]
+        for e in random.Random(1).sample(els, min(4, len(els))):
+            s, solid = e.state, all(lv.editable for lv in e.state.levels)
+            if what == 'pixel':
+                for i, lv in enumerate(s.levels):
+                    if lv.editable:
+                        p = s.pix(i)
+                        p.data[3] ^= 1
+                        s = s.with_pix(i, False, p)
+            elif what == 'resize' and e.kind != 'cursor' and solid:
+                s = s.resized(s.w + 16, s.h + 3)
+            elif what == 'level' and e.kind == 'cicon' and solid and not any(lv.planes == 2 for lv in s.levels):
+                s = s.add_level(2, len(s.levels) - 1, common.PAL)
+            doc.edit(e, s)
+        try:
+            out = doc.build()
+            doc.verify(out)
+            if common.content(out) != before:
+                return f'{what}: übriger Inhalt verändert'
+        except WriteError as e:
+            if '64 KB' not in str(e):
+                return f'{what}: {e}'
+        except Exception as e:
+            return f'{what}: {e!r}'
+    # texts: all other texts and all images must stay (checked by verify)
+    for grow in (True, False):
+        doc = Document(path)
+        els = [e for e in doc.texts if e.state is not None]
+        for e in random.Random(2).sample(els, min(8, len(els))):
+            text = e.state.text + b' und noch mehr' if grow else e.state.text[:1]
+            doc.edit(e, e.state.with_text(text=text) if e.kind == 'ted' else TextState(text))
+        try:
+            out = doc.build()
+            doc.verify(out)
+            shape = lambda d: [(o.type, o.next, o.head, o.tail, o.x, o.y, o.w, o.h, o.text, o.flags, o.state)
+                               for o in rsc.parse(d).objects]
+            if shape(out) != shape(data):
+                return 'Text: Objekte verändert'
+        except WriteError as e:
+            if '64 KB' not in str(e):
+                return f'Text: {e}'
+        except Exception as e:
+            return f'Text: {e!r}'
+    return ''
+
+
+class Corpus(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get('RSC_CORPUS'), 'RSC_CORPUS nicht gesetzt')
+    def test_corpus(self):
+        files = {}
+        for d in os.environ['RSC_CORPUS'].split(':'):
+            for folder, _, names in os.walk(Path(d).expanduser()):
+                for f in (Path(folder, n) for n in names if n.lower().endswith('.rsc')):
+                    if f.is_file():
+                        files.setdefault(hashlib.sha1(f.read_bytes()).digest(), str(f))
+        with ProcessPoolExecutor(max(1, min(6, (os.cpu_count() or 2) // 2))) as ex:
+            bad = [f'{f}: {r}' for f, r in zip(files.values(), ex.map(check, files.values(), chunksize=4)) if r]
+        print(f'{len(files)} echte Dateien geprüft')
+        self.assertEqual(bad, [], '\n' + '\n'.join(bad))
+
+
+if __name__ == '__main__':
+    unittest.main()

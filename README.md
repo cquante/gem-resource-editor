@@ -1,0 +1,139 @@
+# GEM RSC Editor
+
+**English** · [Deutsch](README_de.md)
+
+An editor for GEM resource files (`*.RSC`) of the Atari ST, TT and Falcon. It builds on the
+[GEM RSC Viewer](https://github.com/cquante/gem-resource-viewer) and draws dialogs, menus, alerts, icons
+and mouse cursors the way the AES of EmuTOS puts them on the screen.
+
+![Pixel editor with an icon from EmuTOS](docs/pixels-en.png)
+
+![Alert editor with a live preview](docs/alert-en.png)
+
+## Status
+
+| Category | View | Edit |
+|---|---|---|
+| Icons, color icons, bitmaps, mouse cursors | yes | yes |
+| Strings, alerts, TEDINFOs | yes | yes |
+| Menus, dialogs | yes | planned |
+
+Elements cannot be added or deleted yet.
+
+Supported: the Atari format (big-endian), PC GEM (little-endian), the large format with 32-bit offsets and the
+color icon extension. Name files (`.HRD`, `.DEF`, `.RSD`, `.DFN`, `.RSO`, `.RSM`) next to the RSC are read.
+
+## Requirements and start
+
+Python 3.10 or newer (developed and tested with 3.14) and PyQt6, nothing else.
+
+```
+sudo apt install python3-pyqt6        # Debian, Ubuntu, Kubuntu
+pip install -r requirements.txt       # or with pip
+python3 src/editor.py FILE.RSC
+```
+
+```
+./install.sh                 launcher, start menu entry (Development), double click on .rsc files
+./install.sh --set-default   become the default for .rsc even if another program is registered
+./install.sh --uninstall     remove everything again
+```
+
+The script needs no root rights and copies nothing; everything refers to this folder.
+
+The user interface is available in English and German. It follows the system language; `--lang en`, `--lang de`
+or the environment variable `GEM_RSC_LANG` selects one explicitly.
+
+## Usage
+
+The tree is on the left: the file, below it the categories, below those their elements. A click on the file or a
+category shows the overview, a click on an element opens it in a tab. A tab is provisional at first and the next
+click replaces it; a double click or a change keeps it.
+
+**Changes live in the node, not in the editor.** A tab can be closed at any time without losing anything; even the
+undo history stays. Changed nodes are marked with a dot ●. “Save” brings the changes into the file.
+
+### Images
+
+| Key | Tool | Key | Command |
+|---|---|---|---|
+| B | pen | X | swap colors |
+| E | eraser | H, V | flip |
+| L | line | T | rotate by 90° |
+| R, Shift+R | rectangle, filled | G | grid |
+| O, Shift+O | ellipse, filled | +, −, 0 | zoom, fit |
+| F | fill | Ctrl+mouse wheel | zoom |
+| I | color picker | middle mouse button | pan |
+| S | selection | arrow keys | move the selection or the whole image |
+
+The left mouse button paints with the first color, the right one with the second (initially “transparent”).
+
+### Texts
+
+All fields work in the Atari character set, including control characters; the table on the right inserts any
+character.
+
+- **Alerts:** icon, lines and buttons separately or as an alert string, with a preview as by `form_alert()` and
+  hints about the limits of EmuTOS and Atari TOS.
+- **TEDINFOs:** text, template and validation below each other, plus font (including GDOS), alignment, border and
+  colors. `te_txtlen` and `te_tmplen` follow the texts. A double click on a text object in the object list of a
+  dialog opens its TEDINFO.
+
+## Saving
+
+- If the length stays the same, the editor changes only the bytes concerned. Otherwise the rest of the file moves
+  and all references are adjusted. Unknown data is preserved.
+- Before writing, the result is read again and compared with the working state.
+- The first overwrite creates a copy of the original (`NAME.RSC.bak`).
+- In the standard format, the part before the color icons is limited to 64 KB; the editor reports this.
+
+## Tests
+
+```
+python3 tests/run.py
+python3 tests/run.py --corpus ~/Atari:~/src    # also with real files, which are only read
+```
+
+Qt runs without a window, and the editor's settings are left untouched.
+
+## Layout
+
+| File | Purpose |
+|---|---|
+| `src/editor.py` | main window |
+| `src/document.py` | opened file, elements with their state and undo history |
+| `src/writer.py` | writing changes into the RSC file |
+| `src/imageeditor.py`, `src/canvas.py`, `src/pixels.py` | pixel editor, canvas, pixel operations |
+| `src/texteditors.py` | editors for strings, alerts and TEDINFOs |
+| `src/views.py`, `src/theme.py` | overviews; icons, GEM font and drawing helpers |
+| `src/rsc.py` | parser for RSC and name files |
+| `src/objdraw.py`, `src/dialogs.py`, `src/alerts.py`, `src/render.py`, `src/mforms.py` | drawing like the AES and VDI |
+| `src/filemap.py`, `src/objinfo.py` | file map, descriptions of types, flags and states |
+| `src/i18n.py`, `src/lang_en.py` | language selection and English texts |
+| `src/fonts.py`, `src/palettes.py`, `src/alerticons.py` | system fonts, palettes and alert icons from EmuTOS |
+| `tools/makefont.py` | generates `src/gemsystem.ttf` |
+
+Comments are written in English. The user interface texts in the code are German and also serve as translation keys.
+
+## Sources
+
+- [EmuTOS](https://emutos.sourceforge.io/): its AES, VDI and `tools/erd.c` are the reference for the format and
+  the drawing; the fonts, palettes and alert icons come from there.
+- [rscview](https://github.com/th-otto/rscview) by Thorsten Otto: source for the RSO format of ORCS.
+
+## License
+
+Copyright (C) 2026 Christian Quante
+
+This program is free software; you can redistribute it and/or modify it under the terms of the GNU General Public
+License as published by the Free Software Foundation; either version 2 of the License, or (at your option) any
+later version. See [LICENSE](LICENSE).
+
+Included work of others:
+
+- System fonts, palettes and alert icons in `src/fonts.py`, `src/palettes.py` and `src/alerticons.py`: from EmuTOS,
+  Copyright (C) 2001–2022 The EmuTOS development team, GPL 2 or later. `src/gemsystem.ttf` is generated from the
+  8×16 font of EmuTOS and is under the same license. The screenshots show files from EmuTOS.
+- `src/icons/`: from KDE Breeze, LGPL 3 or later, see [src/icons/README](src/icons/README).
+
+PyQt6 is not included; it is available under the GPL 3 or a commercial license.

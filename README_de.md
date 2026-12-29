@@ -1,0 +1,140 @@
+# GEM-RSC-Editor
+
+[English](README.md) · **Deutsch**
+
+Ein Editor für GEM-Resource-Dateien (`*.RSC`) von Atari ST, TT und Falcon. Er baut auf dem
+[GEM-RSC-Anzeiger](https://github.com/cquante/gem-resource-viewer) auf und zeichnet Dialoge, Menüs, Alerts, Icons
+und Mauszeiger so, wie das AES von EmuTOS sie auf den Bildschirm bringt.
+
+![Pixeleditor mit einem Icon aus EmuTOS](docs/pixels.png)
+
+![Alert-Editor mit mitlaufender Vorschau](docs/alert.png)
+
+## Stand
+
+| Kategorie | Ansehen | Bearbeiten |
+|---|---|---|
+| Icons, Farb-Icons, Bitmaps, Mauszeiger | ja | ja |
+| Strings, Alerts, TEDINFOs | ja | ja |
+| Menüs, Dialoge | ja | geplant |
+
+Elemente lassen sich noch nicht hinzufügen oder löschen.
+
+Unterstützt werden das Atari-Format (Big-Endian), PC-GEM (Little-Endian), das große Format mit 32-Bit-Offsets und
+die Farb-Icon-Erweiterung. Namensdateien (`.HRD`, `.DEF`, `.RSD`, `.DFN`, `.RSO`, `.RSM`) neben der RSC werden gelesen.
+
+## Voraussetzungen und Start
+
+Python 3.10 oder neuer (entwickelt und getestet mit 3.14) und PyQt6, sonst nichts.
+
+```
+sudo apt install python3-pyqt6        # Debian, Ubuntu, Kubuntu
+pip install -r requirements.txt       # oder mit pip
+python3 src/editor.py DATEI.RSC
+```
+
+```
+./install.sh                 Startbefehl, Startmenü (Entwicklung), Doppelklick auf .rsc-Dateien
+./install.sh --set-default   auch dann Standard für .rsc werden, wenn schon ein anderes Programm eingetragen ist
+./install.sh --uninstall     alles wieder entfernen
+```
+
+Das Skript braucht keine Root-Rechte und kopiert nichts; alles verweist auf dieses Verzeichnis.
+
+Die Oberfläche gibt es auf Deutsch und Englisch. Sie folgt der Systemsprache; `--lang de`, `--lang en` oder die
+Umgebungsvariable `GEM_RSC_LANG` legen sie fest.
+
+## Bedienung
+
+Links steht der Baum: die Datei, darunter die Kategorien, darunter die Elemente. Ein Klick auf die Datei
+oder eine Kategorie zeigt die Übersicht, ein Klick auf ein Element öffnet es in einem Reiter. Ein Reiter ist
+zunächst vorläufig, der nächste Klick ersetzt ihn; Doppelklick oder eine Änderung behält ihn.
+
+**Änderungen liegen im Knoten, nicht im Editor.** Ein Reiter lässt sich jederzeit schließen, ohne dass etwas
+verloren geht, auch der Rückgängig-Verlauf bleibt. Geänderte Knoten tragen den Punkt ●. In die Datei kommen die
+Änderungen mit „Speichern“.
+
+### Bilder
+
+| Taste | Werkzeug | Taste | Befehl |
+|---|---|---|---|
+| B | Stift | X | Farben vertauschen |
+| E | Radierer | H, V | spiegeln |
+| L | Linie | T | 90° drehen |
+| R, Umschalt+R | Rechteck, gefüllt | G | Raster |
+| O, Umschalt+O | Ellipse, gefüllt | +, −, 0 | Zoom, einpassen |
+| F | Füllen | Strg+Mausrad | Zoom |
+| I | Pipette | mittlere Maustaste | Ausschnitt verschieben |
+| S | Auswahl | Pfeiltasten | Auswahl oder ganzes Bild verschieben |
+
+Die linke Maustaste malt mit der ersten, die rechte mit der zweiten Farbe (anfangs „durchsichtig“).
+
+### Texte
+
+Alle Felder arbeiten im Atari-Zeichensatz, auch mit Steuerzeichen; die Tabelle rechts fügt jedes Zeichen ein.
+
+- **Alerts:** Symbol, Zeilen und Knöpfe einzeln oder als Alert-String, mit Vorschau wie von `form_alert()` und
+  Hinweisen auf die Grenzen von EmuTOS und Atari-TOS.
+- **TEDINFOs:** Text, Schablone und Gültigkeit untereinander, dazu Schrift (auch GDOS), Ausrichtung, Rahmen und
+  Farben. `te_txtlen` und `te_tmplen` folgen den Texten. Ein Doppelklick auf ein Textobjekt in der Objektliste
+  eines Dialogs öffnet seine TEDINFO.
+
+## Speichern
+
+- Bleibt die Länge gleich, ändert der Editor nur die betroffenen Bytes. Sonst rückt der Rest der Datei, und alle
+  Verweise werden angepasst. Unbekannte Daten bleiben erhalten.
+- Vor dem Schreiben wird das Ergebnis neu eingelesen und mit dem Arbeitsstand verglichen.
+- Beim ersten Überschreiben entsteht eine Kopie des Originals (`NAME.RSC.bak`).
+- Im Standardformat ist bei 64 KB für den Teil vor den Farb-Icons Schluss; der Editor meldet das.
+
+## Tests
+
+```
+python3 tests/run.py
+python3 tests/run.py --corpus ~/Atari:~/src    # zusätzlich mit echten Dateien, nur lesend
+```
+
+Qt läuft ohne Fenster, und die Einstellungen des Editors bleiben unberührt.
+
+## Aufbau
+
+| Datei | Zweck |
+|---|---|
+| `src/editor.py` | Hauptfenster |
+| `src/document.py` | geöffnete Datei, Elemente mit Stand und Rückgängig-Verlauf |
+| `src/writer.py` | Änderungen in die RSC-Datei schreiben |
+| `src/imageeditor.py`, `src/canvas.py`, `src/pixels.py` | Pixeleditor, Zeichenfläche, Rechenschritte |
+| `src/texteditors.py` | Editoren für Strings, Alerts und TEDINFOs |
+| `src/views.py`, `src/theme.py` | Übersichten; Symbole, GEM-Schrift und Zeichenhilfen |
+| `src/rsc.py` | Parser für RSC- und Namensdateien |
+| `src/objdraw.py`, `src/dialogs.py`, `src/alerts.py`, `src/render.py`, `src/mforms.py` | Zeichnen wie AES und VDI |
+| `src/filemap.py`, `src/objinfo.py` | Belegungsplan, Beschreibungen von Typen, Flags und Status |
+| `src/i18n.py`, `src/lang_en.py` | Sprachwahl und englische Texte |
+| `src/fonts.py`, `src/palettes.py`, `src/alerticons.py` | Systemschriften, Paletten und Alert-Symbole aus EmuTOS |
+| `tools/makefont.py` | erzeugt `src/gemsystem.ttf` |
+
+Die Kommentare sind englisch. Die Oberflächentexte im Code sind deutsch und dienen zugleich als Schlüssel für die
+Übersetzung.
+
+## Quellen
+
+- [EmuTOS](https://emutos.sourceforge.io/): AES, VDI und `tools/erd.c` sind die Referenz für Format und Darstellung;
+  Schriften, Paletten und Alert-Symbole stammen von dort.
+- [rscview](https://github.com/th-otto/rscview) von Thorsten Otto: Quelle für das RSO-Format von ORCS.
+
+## Lizenz
+
+Copyright (C) 2026 Christian Quante
+
+Dieses Programm ist freie Software. Es darf unter den Bedingungen der GNU General Public License, wie von der Free
+Software Foundation veröffentlicht, weitergegeben und verändert werden, entweder gemäß Version 2 der Lizenz oder
+(nach Wahl) jeder späteren Version. Siehe [LICENSE](LICENSE).
+
+Enthaltene Arbeiten anderer:
+
+- Systemschriften, Paletten und Alert-Symbole in `src/fonts.py`, `src/palettes.py` und `src/alerticons.py`: aus
+  EmuTOS, Copyright (C) 2001–2022 The EmuTOS development team, GPL 2 oder neuer. `src/gemsystem.ttf` ist aus der
+  8×16-Schrift von EmuTOS erzeugt und steht unter derselben Lizenz. Die Bildschirmfotos zeigen Dateien aus EmuTOS.
+- `src/icons/`: aus KDE Breeze, LGPL 3 oder neuer, siehe [src/icons/README](src/icons/README).
+
+PyQt6 liegt nicht bei; es steht unter der GPL 3 oder einer kommerziellen Lizenz.
