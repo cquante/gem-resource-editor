@@ -35,6 +35,7 @@ class Look:
     under: int | None = None           # position of the underlined character
     magic: bool = False
     special: str = ''                  # 'undo' | 'help': the key that operates it, too
+    own: bool = False                  # drawn by MyDial, not by the AES
 
     @property
     def key(self) -> bytes:
@@ -55,15 +56,16 @@ def look(typ: int, ext: int, flags: int, state: int, text: bytes | None, style: 
     if style != 'all':
         return None
     kind = {(IBOX, 17): 'corner', (BOXCHAR, 22): 'circle', (BUTTON, 19): 'headline', (STRING, 19): 'headline', (BUTTON, 20): 'group',
-            (BUTTON, 31): 'key', (BUTTON, 21): 'key', (BOXTEXT, 21): 'key', (STRING, 18): 'radio' if flags & RBUTTON and not flags & EXIT else 'key',
+            (BUTTON, 31): 'key', (BUTTON, 21): 'key', (BOXTEXT, 21): 'key', (STRING, 18): None if flags & EXIT else 'radio' if flags & RBUTTON else 'key',
             (BUTTON, 18): 'key' if flags & (EXIT | FLAG11) else 'radio' if flags & RBUTTON else 'check'}.get((typ, ext))
     if kind is None:
         return None
     special = 'help' if ext == 21 else 'undo' if typ == BUTTON and (ext == 31 or ext == 18 and flags & FLAG11) else ''
+    if ext != 18:                                              # the others show “[” like any character
+        return Look(kind, text, None, special=special, own=kind != 'key')
     at = text.find(b'[')
-    if at < 0 or at + 1 >= len(text):
-        return Look(kind, text, None, special=special)
-    return Look(kind, text[:at] + text[at + 1:], at, special=special)
+    clean = text.replace(b'[', b'')
+    return Look(kind, clean, at if 0 <= at < len(clean) and text.count(b'[') == 1 else None, special=special, own=True)
 
 
 _SHORTCUT = re.compile(rb'(.*[^ ])( +)([\^\x01\x07][^ ]{1,5})|(.*[^ ])(  +)([^ ]{1,5})', re.S)
@@ -147,7 +149,7 @@ def _marked(o, form: Form, text: bytes, at: int | None) -> dict:
         return dict(text=text, state=o.state & 0xBF | WHITEBAK | high << 8)
     changes = dict(state=o.state & 0xBF)
     if o.text is not None:
-        changes['text'] = text[:at] + b'[' + text[at:] if at is not None and form.ext else text
+        changes['text'] = text[:at] + b'[' + text[at:] if at is not None and form.ext == 18 else text
     return changes
 
 
@@ -166,7 +168,7 @@ def with_form(o, form: Form) -> dict:
 def with_key(o, key: bytes) -> dict | None:
     """What to change to underline the first such character of the text; b'' for none, None if there is no place."""
     seen, form = look(o.type, o.ext_type, o.flags, o.state, o.text), form_of(o)
-    if seen is None or form is None or seen.kind in ('group', 'headline') and seen.magic:
+    if seen is None or form is None or (seen.kind in ('group', 'headline') if seen.magic else form.ext != 18):
         return None
     at = seen.text.upper().find(key.upper()) if key else None
     if at is not None and (at < 0 or seen.magic and at > LAST):

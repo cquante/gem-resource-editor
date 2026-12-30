@@ -229,8 +229,10 @@ nicht. Dafür haben sich zwei Kennzeichnungen verbreitet, und der Editor versteh
 | | MagiC | MyDial / FlyDial |
 |---|---|---|
 | Kennzeichen | `WHITEBAK` und das obere Byte von `ob_state` | Nummer im oberen Byte von `ob_type` |
-| Taste | Position im oberen Byte | `[` vor dem Buchstaben |
+| Taste | Position im oberen Byte | `[` vor dem Buchstaben, nur bei Typ 18 |
 | gezeichnet von | MagiC und XaAES, sonst cflib | einer Bibliothek im Programm |
+
+Die MyDial-Objekte sehen aus wie mit der Originalbibliothek, Version 2.10; nur die Pfeile des Popup-Knopfs sind eigene.
 
 Für neue Dialoge empfiehlt sich die MagiC-Art. Ohne Unterstützung bleiben es gewöhnliche Knöpfe, der Dialog ist also
 weiter bedienbar. Angelegt werden erweiterte Objekte über das Plus-Menü; rechts wandeln „Art“ und „Taste“ vorhandene
@@ -310,6 +312,7 @@ Konstanten-Dateien: kurze in der Zeile der Konstanten, längere darüber, Umlaut
 BubbleGEM zeigt Hilfe in Sprechblasen; die Texte stehen in einer BGH-Datei neben der Resource. Der Editor liest `NAME.BGH` beim Öffnen
 und schreibt sie beim Speichern. Die Felder dafür liegen unter „Sprechblasen“, einem Reiter neben den Kommentaren (Strg+F2): ein Text für den Dialog,
 das Menü oder den Alert als Ganzes, einer für das gewählte Objekt und bei Alerts einer für jeden Knopf. Eine neue Zeile im Feld ist ein Zeilenumbruch in der Blase.
+BubbleGEM zeigt höchstens 255 Zeichen; bei längeren Texten warnt der Editor.
 
 Bekommen Bäume, Objekte oder Alerts neue Nummern, ziehen die Hilfetexte mit; alle anderen Zeilen der Datei bleiben, wie sie sind.
 „Gemeinsame Texte“ zeigt die Abschnitte `More` und `User`: `>12` in einem Hilfetext zeigt Text 12 aus `More`, die Texte in `User` ruft das Programm selbst ab.

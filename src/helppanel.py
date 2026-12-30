@@ -31,24 +31,26 @@ class HelpEdit(QPlainTextEdit):
 
     def _changed(self):
         text = self.toPlainText()
-        clean = bgh.clean(text)
-        shown = clean.replace('|', '\n')
-        if shown != text:
+        clean = '\n'.join(map(bgh.clean, text.split('\n')))
+        if clean != text:
             at = self.textCursor().position()
-            self.show_help(clean)
+            self._put(clean)
             cursor = self.textCursor()
-            cursor.setPosition(min(at, len(shown)))
+            cursor.setPosition(min(at, len(clean)))
             self.setTextCursor(cursor)
-        self.edited.emit(clean.rstrip(' |'))
+        self.edited.emit(bgh.stored(clean.rstrip()))
+
+    def _put(self, text: str):
+        self.blockSignals(True)
+        self.setPlainText(text)
+        self.blockSignals(False)
 
     def show_help(self, text: str):
         """Blanks and breaks at the end are not stored, but may just be being typed."""
-        if bgh.clean(self.toPlainText()).rstrip(' |') != text or not self.hasFocus():
-            shown = text.replace('|', '\n')
+        if bgh.stored(self.toPlainText().rstrip()) != text or not self.hasFocus():
+            shown = bgh.shown(text)
             if self.toPlainText() != shown:
-                self.blockSignals(True)
-                self.setPlainText(shown)
-                self.blockSignals(False)
+                self._put(shown)
 
 
 class Field(QWidget):
@@ -70,9 +72,14 @@ class Field(QWidget):
         self.label.setText(title)
         self.edit.show_help(text)
         n = bgh.link(text)
-        self.target.setVisible(n is not None)
+        lines = []
         if n is not None:
-            self.target.setText('→ ' + (doc.help_text(text).replace('|', '\n') or tr('Den gemeinsamen Text {n} gibt es nicht.', n=n)))
+            lines.append('→ ' + (bgh.shown(doc.help_text(text)) or tr('Den gemeinsamen Text {n} gibt es nicht.', n=n)))
+        size = len(doc.help_text(text))
+        if size > bgh.MAX_TEXT:
+            lines.append(tr('{n} Zeichen: BubbleGEM zeigt höchstens {max}', n=size, max=bgh.MAX_TEXT))
+        self.target.setText('\n'.join(lines))
+        self.target.setVisible(bool(lines))
 
 
 class HelpPanel(QWidget):
@@ -153,7 +160,7 @@ class CommonTexts(QDialog):
         self.resize(760, 460)
         lay = QVBoxLayout(self)
         about = QLabel(tr('More: Texte, auf die Objekte mit >Nummer verweisen (nur Gruppe 0). User: Texte, die das Programm selbst abruft. '
-                          '„{bar}“ ist ein Zeilenumbruch, ein leerer Text löscht den Eintrag.', bar='|'))
+                          '„{bar}“ ist ein Zeilenumbruch, „{twice}“ das Zeichen selbst, ein leerer Text löscht den Eintrag.', bar='|', twice='||'))
         about.setWordWrap(True)
         about.setTextFormat(Qt.TextFormat.PlainText)
         lay.addWidget(about)

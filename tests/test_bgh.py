@@ -189,6 +189,13 @@ class Panel(unittest.TestCase):
         self.assertEqual(p.fields[0].edit.toPlainText(), 'The dialog')
         p.fields[0].edit.setPlainText('New\ntext')
         self.assertEqual(self.el.help[0], 'New|text')
+        p.fields[0].edit.setPlainText('New\n\ntext | more\n')
+        self.assertEqual(self.el.help[0], 'New| |text || more')
+        p.show_view(self.w.doc, self.view)
+        self.assertEqual(p.fields[0].edit.toPlainText(), 'New\n\ntext | more')
+        self.assertTrue(p.fields[0].target.isHidden())
+        p.fields[0].edit.setPlainText('x' * 256)
+        self.assertIn('255', p.fields[0].target.text())
         self.view.select(3)
         self.assertFalse(p.object_field.isHidden())
         self.assertIn('Quits', p.object_field.target.text())
@@ -203,6 +210,12 @@ class Panel(unittest.TestCase):
         self.w.open_key((el.kind, el.index))
         self.w.help.fields[1].edit.setPlainText('For the button')
         self.assertEqual(el.help[1], 'For the button')
+
+    def test_breaks(self):
+        for typed, stored in (('a\nb', 'a|b'), ('a|b', 'a||b'), ('a\n\nb', 'a| |b'), ('a\n|b', 'a| ||b'), ('a|\nb', 'a|||b'), ('', ''), ('\na', '|a')):
+            self.assertEqual(bgh.stored(typed), stored)
+            self.assertEqual(bgh.stored(bgh.shown(stored)), stored)
+        self.assertEqual(bgh.shown('a| |b|||c'), 'a\n\nb|\nc')
 
     def test_common(self):
         d = helppanel.CommonTexts(self.w.doc)

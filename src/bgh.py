@@ -12,7 +12,7 @@ Spezifikation v1.2” by Armin Diedering, bgh.hyp).
   #Alert 018             an alert, by the number of its free string; objects 1 to 3 are its buttons
   #User 000              asked for by the program itself
 
-A “|” is a line break in the bubble. All other lines mean nothing and are kept. A text “^” depends on the order of
+A “|” is a line break in the bubble and “||” the character itself, so an empty line needs a blank: “| |”. All other lines mean nothing and are kept. A text “^” depends on the order of
 the lines, so it is resolved when reading and made again when writing. There is also a binary form, which only
 BGH.PRG is supposed to write.
 """
@@ -30,6 +30,7 @@ from namefiles import Moves
 SECTIONS = ('More', 'Dial', 'Alert', 'User')       # order of new groups
 OWN = -1                               # in place of an object: the text of the group itself
 BUTTONS = 3                            # of an alert
+MAX_TEXT = 255                         # BubbleGEM keeps the text in a string of Pascal
 HEAD = b'#BGH 000 000 000'
 _GROUP = re.compile(rb'#(Dial|Alert|User|More) (\d{3,})(?: (.*))?', re.S)
 _ENTRY = re.compile(rb'# (\d{3,}) (.+)', re.S)
@@ -127,6 +128,22 @@ def clean(text: str) -> str:
     """What can be stored of an input: one line in characters of the Atari, breaks as “|”."""
     text = text.replace('\n', '|')
     return ''.join(c if 0x2401 <= ord(c) <= 0x2421 or c >= ' ' and rsc.encodable(c) else ' ' if c.isspace() else '?' for c in text)
+
+
+def stored(text: str) -> str:
+    """Input with line breaks as BubbleGEM wants it."""
+    out = ''
+    for i, line in enumerate(text.split('\n')):
+        line = clean(line).replace('|', '||')
+        # a break before nothing or before “||” would be taken for that character
+        out += line if not i else '|' + (' ' if not line or line[0] == '|' else '') + line
+    return out
+
+
+def shown(text: str) -> str:
+    """The reverse: a stored text with line breaks."""
+    lines = [part.replace('\0', '|') for part in text.replace('||', '\0').split('|')]
+    return '\n'.join('' if x == ' ' else x for x in lines)
 
 
 def _moved(moves: Moves, key: Key) -> Key | None:

@@ -220,8 +220,10 @@ conventions for them have become common, and the editor understands both:
 | | MagiC | MyDial / FlyDial |
 |---|---|---|
 | Marked by | `WHITEBAK` and the high byte of `ob_state` | a number in the high byte of `ob_type` |
-| Key | position in the high byte | `[` before the letter |
+| Key | position in the high byte | `[` before the letter, only with type 18 |
 | Drawn by | MagiC and XaAES, elsewhere cflib | a library in the program |
+
+The MyDial objects look as with the original library, version 2.10; only the arrows of the popup button are our own.
 
 The MagiC kind is recommended for new dialogs. Without support the objects are ordinary buttons, so the dialog still
 works. Extended objects are added with the plus menu; “Kind” and “Key” on the right convert existing ones. “View →
@@ -299,6 +301,7 @@ short ones in the line of the constant, longer ones above it, in plain ASCII.
 BubbleGEM shows help in speech bubbles; the texts are in a BGH file beside the resource. The editor reads `NAME.BGH` when opening
 and writes it when saving. The input fields are in “Speech bubbles”, a tab beside the comments (Ctrl+F2): one text for the dialog, menu or alert
 as a whole, one for the selected object, and with alerts one for each button. A new line in the field is a line break in the bubble.
+BubbleGEM shows no more than 255 characters; the editor warns about longer texts.
 
 If trees, objects or alerts get new numbers, the help texts follow them; all other lines of the file stay as they are.
 “Common texts” lists the sections `More` and `User`: `>12` in a help text shows text 12 of `More`, and the program itself asks for those in `User`.

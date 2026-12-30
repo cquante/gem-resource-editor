@@ -103,6 +103,8 @@ def reach(o: Object, mode: ScreenMode) -> list[Box]:
         m = max(0, -th) + (ADJ3DSTD if ob.flags & FL3DOBJ else 0)
         if ob.state & OUTLINED:
             m = max(m, 3) + ADJ3DOUT
+        if ob.look is not None and ob.look.own:                # MyDial makes some objects larger
+            m = max(m + 1, 4)
         s = 2 * abs(th) if ob.state & SHADOWED else 0
         top = mode.font.height // 2 if ob.look is not None else 0          # title in the frame of a group
         text = max(len(ob.text), *((len(ob.ted.text), len(ob.ted.template)) if ob.ted is not None else (0,)))

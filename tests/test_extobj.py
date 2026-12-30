@@ -12,6 +12,7 @@ import objecteditor
 import trial
 from document import Document
 from extobj import look
+import objdraw
 from objdraw import SCREEN_MODES, SELECTED
 from PyQt6.QtCore import QEvent, Qt
 from PyQt6.QtGui import QKeyEvent
@@ -35,13 +36,40 @@ class Recognize(unittest.TestCase):
         self.assertIsNone(look(BUTTON, 0, 1, 0x8000, b'Text'))                       # nothing without WHITEBAK
 
     def test_mydial(self):
-        self.assertEqual(look(BUTTON, 18, 5, 0, b'A[bbruch'), extobj.Look('key', b'Abbruch', 1))
+        self.assertEqual(look(BUTTON, 18, 5, 0, b'A[bbruch'), extobj.Look('key', b'Abbruch', 1, own=True))
         self.assertEqual(look(BUTTON, 18, 5, 0, b'A[bbruch').key, b'B')
         self.assertEqual([look(BUTTON, 18, f, 0, b'x').kind for f in (1, 0x11, 0x15)], ['check', 'radio', 'key'])
         self.assertEqual(look(BUTTON, 18, 1, 0, b'Ende[').under, None)
         self.assertIsNone(look(BUTTON, 18, 1, 0, b'x', 'magic'))
         self.assertIsNone(look(BUTTON, 77, 1, 0, b'x'))
         self.assertTrue(look(BUTTON, 18, 1, 0x8040, b'x').magic)                     # both: MagiC counts
+        shown = lambda *a: (lambda s: (s.text, s.under))(look(*a))
+        self.assertEqual(shown(BUTTON, 21, 5, 0, b'H[elp'), (b'H[elp', None))        # “[” counts only with type 18
+        self.assertEqual(shown(STRING, 19, 0, 0, b'H[ead'), (b'H[ead', None))
+        self.assertEqual(shown(BUTTON, 18, 1, 0, b'A[b[c'), (b'Abc', None))
+
+    def test_drawing_of_mydial(self):
+        """As drawn by the original library."""
+        def rows(o, mode='st-high'):
+            m = replace(objdraw.SCREEN_MODES[mode], extras='all')
+            scr = objdraw.Screen(48, 24, m)
+            objdraw.Drawer(m, '').draw(scr, o, 8, 4)
+            return [''.join('#' if v else '.' for v in scr.px[y * 48:(y + 1) * 48]) for y in range(24)]
+
+        def ob(typ, ext, flags, state, text, w=24, h=16):
+            return objdraw.Obj(typ, w=w, h=h, flags=flags, state=state, text=text, look=look(typ, ext, flags, state, text))
+        check = rows(ob(BUTTON, 18, 1, 1, b' '))
+        self.assertEqual([check[y][8:23] for y in (4, 5, 11, 18)], ['#' * 15, '##...........##', '#......#......#', '#' * 15])
+        radio = rows(ob(BUTTON, 18, 0x11, 1, b' '))
+        self.assertEqual([radio[y][8:24] for y in (5, 6, 8, 11, 18)],
+                         ['......####......', '....##....##....', '..#...####...#..', '.#..########..#.', '......####......'])
+        exit_button = rows(ob(BUTTON, 18, 5, 0, b' '))                               # a pixel higher at the top and the bottom
+        self.assertEqual([y for y in range(24) if '#' * 28 in exit_button[y]], [1, 2, 21, 22])
+        head = rows(ob(STRING, 19, 0, 0, b' '))
+        self.assertEqual([y for y in range(24) if '#' in head[y]], [20])
+        gray = rows(ob(BUTTON, 18, 1, 8, b'E'))
+        self.assertEqual(gray[4][8:23], '#' * 15)                                    # only the text is gray
+        self.assertTrue(all((x + y) % 2 == 0 for y in range(24) for x in range(32, 40) if gray[y][x] == '#'))
 
 
     def test_undo_and_help(self):
@@ -49,7 +77,7 @@ class Recognize(unittest.TestCase):
         self.assertEqual([special(BUTTON, 18, 0x805), special(BUTTON, 18, 0x801), special(BUTTON, 31, 5), special(BUTTON, 21, 5), special(22, 21, 5, None)],
                          [('key', 'undo')] * 3 + [('key', 'help')] * 2)
         self.assertEqual([special(BUTTON, 18, 5), special(STRING, 18, 0x805), special(BUTTON, 0, 0x805), special(STRING, 21, 5)],
-                         [('key', ''), ('key', ''), None, None])
+                         [('key', ''), None, None, None])
 
 
 class Make(unittest.TestCase):

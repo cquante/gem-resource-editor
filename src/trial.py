@@ -19,6 +19,7 @@ from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import QToolButton, QToolTip, QWidget
 
 import alerts
+import bgh
 import dialogs
 import rsc
 from i18n import tr
@@ -484,7 +485,7 @@ class TrialView(RenderedView):
             p = event.position()                               # as BubbleGEM does it
             n = self.trial.at(int(p.x() // self.zoom), int(p.y() // (self.zoom * self.aspect)))
             text = self.help(n) if n is not None else ''
-            QToolTip.showText(event.globalPosition().toPoint(), f'<p>{html.escape(text).replace(chr(124), "<br>")}</p>' if text else '', self, msecShowTime=60000)
+            QToolTip.showText(event.globalPosition().toPoint(), '<p>' + html.escape(bgh.shown(text)).replace('\n', '<br>') + '</p>' if text else '', self, msecShowTime=60000)
 
     def mouseReleaseEvent(self, event):
         if self.trial is not None and event.button() == Qt.MouseButton.LeftButton:

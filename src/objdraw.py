@@ -202,8 +202,13 @@ class Screen:
     # -------------------------------------------------------------- Basic shapes
 
     def fill(self, x: int, y: int, w: int, h: int, pen: int, fis: int,
-             style: int = 0, mode: int = MD_REPLACE) -> None:
-        """vr_recfl with fill style and pattern (pattern aligned to the screen)."""
+             style: int = 0, mode: int = MD_REPLACE, light: int = 0) -> None:
+        """vr_recfl with fill style and pattern (pattern aligned to the screen). light: only every other pixel, 1 or 2."""
+        if light:
+            for yy in range(y, y + h):
+                for xx in range(x + (x + self.x0 + yy + self.y0 + light - 1 & 1), x + w, 2):
+                    self.fill(xx, yy, 1, 1, pen, FIS_SOLID)
+            return
         x0, y0 = max(x, 0), max(y, 0)
         x1, y1 = min(x + w, self.w), min(y + h, self.h)
         n = x1 - x0
@@ -281,8 +286,8 @@ class Screen:
         x2, y2 = x + w - 1, y + h - 1
         self.pline([x, y, x2, y, x2, y2, x, y2, x, y], pen)
 
-    def text(self, x: int, y: int, s: bytes, pen: int, mode: int, font: Font | None = None) -> None:
-        """gsx_tblt: character cell with its top left corner at (x, y)."""
+    def text(self, x: int, y: int, s: bytes, pen: int, mode: int, font: Font | None = None, light: bool = False) -> None:
+        """gsx_tblt: character cell with its top left corner at (x, y). light: as with vst_effects(LIGHTENED)."""
         font = font or self.mode.font
         reg, put, w = self.reg(pen), self._put, self.w
         for n, c in enumerate(s):
@@ -297,7 +302,7 @@ class Screen:
                 base = yy * w
                 for gx in range(font.width):
                     xx = cx + gx
-                    if 0 <= xx < w:
+                    if 0 <= xx < w and not (light and xx + self.x0 + yy + self.y0 & 1):
                         put(base + xx, bool(bits & (0x80 >> gx)), mode, reg)
 
     def blit(self, bm: Bitmap, x: int, y: int, pen: int, bits: list[int] | None = None) -> None:
@@ -552,7 +557,11 @@ class Drawer:
                 changecol = not self.xor_is_ok(obj, flags)
         c = t
         scr.hits.append((inside(t, -3) if state & OUTLINED else t, obj))
-        if obj.look is not None and obj.look.kind != 'key':
+        # without these two, the corner is just a box
+        if obj.look is not None and obj.look.own and (obj.look.kind != 'corner' or state & OUTLINED and state & CROSSED):
+            self.draw_mydial(scr, obj, sx, sy)
+            return
+        if obj.look is not None and obj.look.magic and obj.look.kind != 'key':
             self.draw_extended(scr, obj, t)
             return
         shown, right = obj.look.text if obj.look is not None else obj.text, b''
@@ -660,32 +669,37 @@ class Drawer:
                     scr.line(x, y + h + 1, x + w, y + h + 1, WHITE)
 
         if state:
-            if state & OUTLINED:
-                if self.threed and (flags & FL3DMASK) == FL3DBAK:
-                    self.draw_3d_outline(scr, t)
-                else:
-                    scr.gr_box(x - 3, y - 3, w + 6, h + 6, 1, BLACK)
-                    scr.gr_box(x - 2, y - 2, w + 4, h + 4, 2, WHITE)
-            if th > 0:
-                x, y, w, h = inside((x, y, w, h), th)
-            else:
-                th = -th
-            if state & SHADOWED and th:
-                scr.fill(x, y + h + th, w + th, 2 * th, bcol, FIS_SOLID)
-                scr.fill(x + w + th, y, 2 * th, h + 3 * th, bcol, FIS_SOLID)
-            if state & CHECKED:
-                scr.text(x + 2, y, b'\x08', BLACK, MD_TRANS)
-            if state & CROSSED:
-                scr.line(x, y, x + w - 1, y + h - 1, WHITE, MD_TRANS)
-                scr.line(x, y + h - 1, x + w - 1, y, WHITE, MD_TRANS)
-            if state & DISABLED:
-                col = self.backgrcol if self.threed and (flags & FL3DMASK) == FL3DBAK else WHITE
-                scr.fill(x, y, w, h, col, FIS_PATTERN, IP_4PATT, MD_TRANS)
-            if state & SELECTED and not (self.threed and (flags & FL3DOBJ or changecol)):
-                scr.fill(x, y, w, h, BLACK, FIS_SOLID, mode=MD_XOR)
+            self._states(scr, t, th, state, flags, bcol, changecol)
 
         if self.threed and flags & FL3DOBJ:
             self.add_3d_effect(scr, c, state, effect_th, icol)
+
+    def _states(self, scr: Screen, t: tuple[int, int, int, int], th: int, state: int, flags: int, bcol: int, changecol: bool) -> None:
+        """What the states add to an object that has been drawn."""
+        x, y, w, h = t
+        if state & OUTLINED:
+            if self.threed and (flags & FL3DMASK) == FL3DBAK:
+                self.draw_3d_outline(scr, t)
+            else:
+                scr.gr_box(x - 3, y - 3, w + 6, h + 6, 1, BLACK)
+                scr.gr_box(x - 2, y - 2, w + 4, h + 4, 2, WHITE)
+        if th > 0:
+            x, y, w, h = inside(t, th)
+        else:
+            th = -th
+        if state & SHADOWED and th:
+            scr.fill(x, y + h + th, w + th, 2 * th, bcol, FIS_SOLID)
+            scr.fill(x + w + th, y, 2 * th, h + 3 * th, bcol, FIS_SOLID)
+        if state & CHECKED:
+            scr.text(x + 2, y, b'\x08', BLACK, MD_TRANS)
+        if state & CROSSED:
+            scr.line(x, y, x + w - 1, y + h - 1, WHITE, MD_TRANS)
+            scr.line(x, y + h - 1, x + w - 1, y, WHITE, MD_TRANS)
+        if state & DISABLED:
+            col = self.backgrcol if self.threed and (flags & FL3DMASK) == FL3DBAK else WHITE
+            scr.fill(x, y, w, h, col, FIS_PATTERN, IP_4PATT, MD_TRANS)
+        if state & SELECTED and not (self.threed and (flags & FL3DOBJ or changecol)):
+            scr.fill(x, y, w, h, BLACK, FIS_SOLID, mode=MD_XOR)
 
     # -------------------------------------------------------------- Extended objects (extobj)
 
@@ -748,6 +762,129 @@ class Drawer:
         if obj.state & DISABLED:
             col = self.backgrcol if self.threed and (obj.flags & FL3DMASK) == FL3DBAK else WHITE
             scr.fill(x, y, w, h, col, FIS_PATTERN, IP_4PATT, MD_TRANS)
+
+    def _mydial_rect(self, obj: Obj, x: int, y: int) -> tuple[int, int, int, int]:
+        """The place of an object after dial_fix(), which changes some sizes."""
+        w, h, kind = obj.w, obj.h, obj.look.kind
+        if kind == 'key' and obj.type == G_BUTTON:             # the border belongs to the object
+            th = abs(self.thickness(obj)) + bool(obj.state & OUTLINED)
+            return x - th, y - 1 - th, w + 2 * th, h + 2 + 2 * th
+        if kind in ('check', 'radio') and not (kind == 'check' and obj.state & SHADOWED):
+            return x, y, 24 + len(obj.look.text) * self.wchar, h
+        if kind == 'circle':
+            return x - 1, y, w + 2, h + 1
+        return x, y, w, h + (kind == 'headline')
+
+    def draw_mydial(self, scr: Screen, obj: Obj, x: int, y: int) -> None:
+        """
+        As with the library MyDial 2.10, compared pixel by pixel. Only the arrows of the popup button are our own.
+        """
+        flags = obj.flags if self.threed else obj.flags & ~FL3DMASK
+        t = self._mydial_rect(obj, x, y)
+        if flags & FL3DOBJ:
+            t = inside(t, -ADJ3DSTD)
+        x, y, w, h = t
+        look, kind, state, hchar, wchar = obj.look, obj.look.kind, obj.state, self.hchar, self.wchar
+        selected, light = bool(state & SELECTED), bool(state & DISABLED)
+        rest = state & ~(SELECTED | DISABLED)                  # for the AES
+        middle = y + (h - hchar) // 2
+
+        def label(left: int, top: int, ink: int = BLACK, paper: int | None = WHITE):
+            n = len(look.text)
+            if paper is not None:
+                scr.fill(left, top, n * wchar, hchar, paper, FIS_SOLID)
+            scr.text(left, top, look.text, ink, MD_TRANS, light=light)
+            if look.under is not None:
+                scr.fill(left + look.under * wchar, top + hchar - 1, wchar + 1, 1, ink, FIS_SOLID, light=light)
+
+        ink, paper = (WHITE, BLACK) if selected else (BLACK, WHITE)
+        centered = x + (w - len(look.text) * wchar) // 2
+        if kind == 'key' and obj.type == G_BUTTON:
+            th = abs(self.thickness(obj))
+            scr.fill(x, y, w, h, BLACK, FIS_SOLID)
+            scr.fill(*inside(t, th), paper, FIS_SOLID)
+            if state & SHADOWED:
+                rest &= ~SHADOWED
+                scr.fill(x + th, y + h, w - th, 2 * th, BLACK, FIS_SOLID)
+                scr.fill(x + w, y + th, 2 * th, h + th, BLACK, FIS_SOLID)
+            label(centered, middle, ink, None)
+        elif kind == 'key':
+            if flags & FL3DOBJ:
+                rest, ink, paper = state & ~DISABLED, BLACK, WHITE
+            scr.fill(x, y, w, h, paper, FIS_SOLID)
+            label(x, middle, ink, None)
+        elif kind == 'check' and state & SHADOWED:             # a button that opens a popup
+            rest &= ~SHADOWED
+            scr.fill(x - 1, y - 2, w + 2, h + 4, BLACK, FIS_SOLID)
+            scr.fill(x + w + 1, y - 1, 2, h + 5, BLACK, FIS_SOLID)
+            scr.fill(x, y + h + 2, w + 1, 2, BLACK, FIS_SOLID)
+            scr.fill(x, y - 1, w, h + 2, paper, FIS_SOLID)
+            label(centered, middle, ink, None)
+        elif kind == 'check':
+            scr.fill(x, y, 15, hchar - 1, WHITE, FIS_SOLID)
+            if state & CHECKED:                                # neither on nor off
+                rest &= ~CHECKED
+                scr.fill(x, y, 15, hchar - 1, BLACK, FIS_PATTERN, 1, MD_REPLACE)
+            scr.box(x, y, 15, hchar - 1, BLACK)
+            if selected:
+                for i in range(1, hchar - 2):
+                    a, n = (i, 1) if hchar > 8 else (3 * i - 3, 3)
+                    scr.fill(x + a, y + i, n, 1, BLACK, FIS_SOLID)
+                    scr.fill(x + 15 - a - n, y + i, n, 1, BLACK, FIS_SOLID)
+            label(x + 24, middle)
+        elif kind == 'radio':
+            self.radio(scr, x + 8, y + (hchar > 8), selected and not light, light)
+            label(x + 24, middle)
+        elif kind == 'headline':
+            label(x, middle)
+            scr.line(x, y + h - 1, x + w - 1, y + h - 1, BLACK)
+        elif kind == 'group':
+            top, more = y + hchar // 2, 2 if state & SHADOWED else 0
+            rest &= ~SHADOWED
+            scr.fill(x, top, w - more, y + h - top - more, WHITE, FIS_SOLID)
+            scr.box(x, top, w - more, y + h - top - more, BLACK)
+            if more:
+                scr.fill(x + 1, y + h - 2, w - 1, 2, BLACK, FIS_SOLID)
+                scr.fill(x + w - 2, top + 1, 2, y + h - top - 1, BLACK, FIS_SOLID)
+            label(x + wchar, y)
+        elif kind == 'corner':
+            rest = 0
+            right, bottom = x + w + 1, y + h + 3
+            scr.pline([x - 4, y - 2, x - 4, bottom, right, bottom, x - 4, y - 2], BLACK)
+            scr.line(x - 1, y + 1, x - 1, y + h, BLACK)
+            scr.line(x - 1, y + h, x - 5 + (h + 2) * (w + 5) // (h + 5), y + h, BLACK)
+        elif kind == 'circle':
+            rest |= state & DISABLED
+            scr.line(x, y, x, y + h - 1, BLACK)
+            self.arrows(scr, x + 3, y + max(0, (hchar - 12) // 2), min(12, hchar - 1))
+        if rest & ~SELECTED:
+            self._states(scr, t, 0, rest, flags, BLACK, False)
+        if flags & FL3DOBJ:
+            self.add_3d_effect(scr, t, rest, 0, LWHITE if rest & SELECTED else WHITE)
+
+    @staticmethod
+    def radio(scr: Screen, x: int, y: int, on: bool, light: bool) -> None:
+        """The circle of MyDial; x: its middle."""
+        # half the width of the circle, of the white in it and of the dot, for each row
+        rows = (((4, 0, 0), (6, 3, 0), (7, 5, 2), (8, 6, 4)) if scr.mode.font.height <= 8 else
+                ((2, 0, 0), (4, 2, 0), (5, 4, 0), (6, 5, 2), (6, 5, 3), (7, 6, 4), (7, 6, 4)))
+        for i, (outer, inner, dot) in enumerate(rows + rows[::-1]):
+            scr.fill(x - outer, y + i, 2 * outer, 1, WHITE, FIS_SOLID)
+            scr.fill(x - outer, y + i, 2 * outer, 1, BLACK, FIS_SOLID, light=2 * light)
+            scr.fill(x - inner, y + i, 2 * inner, 1, WHITE, FIS_SOLID)
+            if on:
+                scr.fill(x - dot, y + i, 2 * dot, 1, BLACK, FIS_SOLID)
+
+    @staticmethod
+    def arrows(scr: Screen, x: int, y: int, size: int) -> None:
+        """Two arrows in a circle, for the button of a popup."""
+        half = ('...#####....', '.##.....##.#', '.#.......###', '#.......####', '#...........', '............')
+        rows = [*half, *(r[::-1] for r in reversed(half))]     # the lower one is the upper one turned around
+        for j in range(12) if size >= 12 else (0, 2, 3, 5, 8, 9, 11):
+            for i, c in enumerate(rows[j]):
+                if c == '#':
+                    scr.fill(x + i, y, 1, 1, BLACK, FIS_SOLID)
+            y += 1
 
     @staticmethod
     def disc(scr: Screen, x: int, y: int, size: int, filled: bool) -> None:
