@@ -240,7 +240,8 @@ Im Testmodus löst Alt mit dem unterstrichenen Buchstaben das Objekt aus, Strg+Z
 „Ansicht → 3D-Objekte“ legt fest, nach wessen Art sie gezeichnet werden. Vorgabe ist das aktuelle EmuTOS. TOS 4.02 bis 4.04 auf dem
 Falcon setzt den Text von Bedienelementen (`FL3DACT`) etwas anders, zeichnet um Hintergründe (`FL3DBAK`) mit `OUTLINED` außen eine
 helle Linie und kennt weder gezeichnete Trennlinien noch unterstrichene Titel. „Ohne“ steht für alle älteren Fassungen; bis TOS 4.01
-bleiben die 3D-Flags ohne Wirkung.
+bleiben die 3D-Flags ohne Wirkung. Auch Alerts richten sich danach, denn Ataris TOS teilt den Kasten anders auf als EmuTOS. Die
+Symbole darin sind immer die von EmuTOS.
 
 ### Ausprobieren
 

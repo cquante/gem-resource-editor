@@ -232,6 +232,7 @@ In the test mode, Alt with the underlined letter triggers the object, Ctrl+Z the
 “View → 3D objects” chooses who draws them. The default is the current EmuTOS. TOS 4.02 to 4.04 on the Falcon places the text of
 activators (`FL3DACT`) a little differently, has a light outer line around backgrounds (`FL3DBAK`) with `OUTLINED`, and draws neither
 separator lines nor underlined titles. “None” is for all older versions; up to TOS 4.01 the 3D flags have no effect.
+Alerts follow this choice, too: Atari's TOS divides the box differently from EmuTOS. The icons are always those of EmuTOS.
 
 ### Trying it out
 

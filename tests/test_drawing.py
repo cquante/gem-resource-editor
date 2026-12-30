@@ -3,6 +3,7 @@
 import unittest
 
 import common
+import alerts
 import dialogs
 import editor
 import objdraw
@@ -51,6 +52,21 @@ class Drawing(unittest.TestCase):
         self.assertEqual(text(FL3DACT, SELECTED), (x + 1, y))
         self.assertEqual(text(FL3DACT, 0, threed='tos4'), (x - 1, y - 1))
         self.assertEqual(text(FL3DACT, SELECTED, threed='tos4'), (x, y))
+
+    def test_alerts(self):
+        """Box, icon, first line and buttons as measured in TOS 1.04, 2.06, 3.06 and 4.04."""
+        def places(raw, threed, mode='st-high'):
+            root = alerts.build(alerts.parse(raw), Drawer(objdraw.SCREEN_MODES[mode], threed))
+            return (root.w, root.h), [(o.x, o.y, o.w, o.h) for o in root.children]
+        self.assertEqual(places(b'[0][RRRR][FF]', ''), ((48, 56), [(16, 3, 32, 16), (8, 32, 24, 16)]))
+        self.assertEqual(places(b'[1][RRRR][FF]', ''), ((88, 120), [(8, 16, 32, 32), (48, 3, 32, 16), (32, 96, 24, 16)]))
+        self.assertEqual(places(b'[1][RRRR][FF]', '', 'st-low'), ((88, 60), [(8, 8, 32, 32), (48, 3, 32, 8), (32, 48, 24, 8)]))
+        self.assertEqual(places(b'[0][A|B][FFFF|FF]', 'tos4', 'vga16'),
+                         ((112, 74), [(16, 3, 8, 16), (16, 19, 8, 16), (8, 48, 40, 19), (64, 48, 40, 19)]))
+        self.assertEqual(places(b'[0][RRRR][FF]', False), places(b'[0][RRRR][FF]', False, 'vga16'))
+        self.assertNotEqual(places(b'[0][RRRR][FF]', False), places(b'[0][RRRR][FF]', ''))
+        for n, warned in ((31, False), (32, True)):
+            self.assertEqual(bool(alerts.parse(b'[1][' + b'x' * n + b'][OK]').warnings), warned)
 
     @staticmethod
     def ink(ob, margin=0, **kw):

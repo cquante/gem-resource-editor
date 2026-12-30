@@ -2,7 +2,8 @@
 # Copyright (C) 2026 Christian Quante
 """
 Alerts: parse them and draw them as an alert box like form_alert() in EmuTOS
-(aes/gemfmalt.c: fm_strbrk, fm_parse, fm_build, fm_alert).
+(aes/gemfmalt.c: fm_strbrk, fm_parse, fm_build, fm_alert) or in Atari's TOS, measured in
+TOS 1.04 to 4.04. The icons are always those of EmuTOS.
 
 Structure of an alert string:  [icon][line|line|…][button|button|…]
   icon 0 = none, 1 = NOTE (!), 2 = WAIT (?), anything else STOP
@@ -25,7 +26,7 @@ from rsc import Bitmap
 
 MAX_LINENUM, MAX_LINELEN = 5, 40          # tools/erd.c
 MAX_BUTNUM, MAX_BUTLEN = 3, 20
-TOS_MAX_LINELEN, TOS_MAX_BUTLEN = 32, 10  # limits of Atari TOS (warning only)
+TOS_MAX_LINELEN, TOS_MAX_BUTLEN = 31, 10  # limits of Atari TOS (warning only): from 32 or 11 on, texts run into each other
 
 # root of the tree DIALERT in EmuTOS aes/gem.rsc
 ROOT_FLAGS, ROOT_STATE, ROOT_SPEC = FL3DBAK, OUTLINED, 0x00011100
@@ -112,8 +113,8 @@ def parse(raw: bytes) -> Alert:
     return Alert(icon, lines, buttons, warnings)
 
 
-def build(alert: Alert, drawer: Drawer, default_button: int = 0) -> Obj:
-    """fm_build + fm_alert: object tree of the alert box in pixel coordinates."""
+def _places(alert: Alert, drawer: Drawer) -> tuple[list[int], list[int], list[int], list[int], int]:
+    """fm_build: box, icon, first line, first button in pixels, and the distance from button to button."""
     wchar, hchar = drawer.wchar, drawer.hchar
     nummsg, numbut = len(alert.lines), len(alert.buttons)
     mlenmsg = max(map(len, alert.lines), default=0)
@@ -139,31 +140,48 @@ def build(alert: Alert, drawer: Drawer, default_button: int = 0) -> Obj:
     bt[1] = max(ic[1] + ic[3], nummsg + 1) + 1
     al[3] = max(bt[1] + bt[3], ic[1] + ic[3]) + 1
 
-    px = lambda r: (r[0] * wchar, r[1] * hchar, r[2] * wchar, r[3] * hchar)   # rs_obfix
+    al, ic, ms, bt = ([r[0] * wchar, r[1] * hchar, r[2] * wchar, r[3] * hchar] for r in (al, ic, ms, bt))         # rs_obfix
+    if drawer.threed:
+        bt[1], bt[3] = bt[1] - ADJ3DSTD, bt[3] + 2 * ADJ3DSTD - 1
+    return al, ic, ms, bt, (mlenbut + 2) * wchar
 
+
+def _atari_places(alert: Alert, drawer: Drawer) -> tuple[list[int], list[int], list[int], list[int], int]:
+    """Like _places(), but as in Atari's TOS, whose alerts have less room around the text and more below an icon."""
+    wchar, hchar = drawer.wchar, drawer.hchar
+    numbut = len(alert.buttons)
+    mlenmsg, mlenbut = max(map(len, alert.lines), default=0), max(map(len, alert.buttons), default=0) + 1
+    allbut = numbut * mlenbut + 2 * (numbut - 1)
+    width = max(mlenmsg, allbut) + (7 if alert.icon else 2)
+    row = max(len(alert.lines), 5 if alert.icon else 0) + 1
+    more = 2 * ADJ3DSTD - 1 if drawer.threed else 0
+    return ([0, 0, width * wchar, row * hchar + hchar * 3 // 2 + (ADJ3DSTD if drawer.threed else 0)], [wchar, hchar, 4 * wchar, 0],
+            [(6 if alert.icon else 2) * wchar, 3, mlenmsg * wchar, hchar],
+            [(width - allbut) // 2 * wchar, row * hchar, mlenbut * wchar, hchar + more], (mlenbut + 2) * wchar)
+
+
+def build(alert: Alert, drawer: Drawer, default_button: int = 0) -> Obj:
+    """fm_build + fm_alert: object tree of the alert box in pixel coordinates."""
+    al, ic, ms, bt, step = (_atari_places if drawer.atari else _places)(alert, drawer)
     spec = ROOT_SPEC
     if drawer.threed:
         color = drawer.backgrcol if drawer.backgrcol < drawer.ncolors else WHITE
         spec = (spec & 0xFFFFFF80) | 0x70 | (color & 0x0F)
-    root = Obj(G_BOX, *px(al), flags=ROOT_FLAGS, state=ROOT_STATE, spec=spec, label=tr('Alertbox'))
+    root = Obj(G_BOX, *al, flags=ROOT_FLAGS, state=ROOT_STATE, spec=spec, label=tr('Alertbox'))
 
     if alert.icon:
-        x, y, _, _ = px(ic)
         icon = min(alert.icon, 3) - 1
-        root.children.append(Obj(G_IMAGE, x, y, alerticons.WIDTH, alerticons.HEIGHT,
+        root.children.append(Obj(G_IMAGE, ic[0], ic[1], alerticons.WIDTH, alerticons.HEIGHT,
                                  image=_ICONS[icon], image_color=BLACK,
                                  label=tr('Symbol {name}', name=alerticons.ICON_NAMES[icon])))
     for i, line in enumerate(alert.lines):
-        root.children.append(Obj(G_STRING, *px([ms[0], ms[1] + i, ms[2], 1]), text=line,
+        root.children.append(Obj(G_STRING, ms[0], ms[1] + i * drawer.hchar, ms[2], drawer.hchar, text=line,
                                  label=tr('Zeile {n}: „{text}“', n=i + 1, text=text_label(line))))
     for i, button in enumerate(alert.buttons):
-        x, y, w, h = px([bt[0] + i * (mlenbut + 2), bt[1], bt[2], bt[3]])
         flags = SELECTABLE | EXIT | FL3DACT
         if i + 1 == default_button:
             flags |= DEFAULT
-        if drawer.threed:
-            y, h = y - ADJ3DSTD, h + 2 * ADJ3DSTD - 1
-        root.children.append(Obj(G_BUTTON, x, y, w, h, flags=flags, text=button,
+        root.children.append(Obj(G_BUTTON, bt[0] + i * step, *bt[1:], flags=flags, text=button,
                                  label=tr('Knopf {n}: „{text}“', n=i + 1, text=text_label(button))))
     if root.children:
         root.children[-1].flags |= LASTOB

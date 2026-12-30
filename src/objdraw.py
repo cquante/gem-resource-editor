@@ -378,11 +378,13 @@ class Drawer:
 
     def __init__(self, mode: ScreenMode, threed: bool | str = True, lines: bool | None = None):
         """
-        threed: 'tos4' for 3D objects as in TOS 4.02 and 4.04, otherwise as in EmuTOS, which differs by some pixels.
+        threed: 'tos4' for 3D objects as in TOS 4.02 and 4.04, otherwise as in EmuTOS, which differs by some pixels;
+        '' for an older TOS, False for an EmuTOS without them. The two differ in their alerts.
         lines: of EmuTOS; the one for 256 KB has them, but no 3D objects.
         """
         self.mode = mode
         self.tos4 = threed == 'tos4'
+        self.atari = threed in ('tos4', '')
         threed = bool(threed)
         lines = threed and not self.tos4 if lines is None else lines
         self.threed = threed                    # CONF_WITH_3D_OBJECTS

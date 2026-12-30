@@ -12,6 +12,8 @@ or of EmuTOS. It is not among the tests that run.py starts. The machine is chose
 with a monochrome monitor, TT in 640 × 480 with 16 colors. QEMU runs without window and sound. For TOS 4, Hatari
 takes the place of QEMU and mtools, as a Falcon in 640 × 480 with 16 colors. TOS 4.00 hangs if a dialog has a G_CICON.
 
+Alerts are shown with form_alert(). The icons of Atari's TOS look different from ours and are not compared.
+
 A small program starts from a floppy disk or, on the Falcon, from a folder as hard disk, loads the resource as the editor writes it with rsrc_load(), draws one tree
 after the other and writes the screen memory to files. Trees with G_USERDEF are left out, their drawing is up to the
 program, and those with templates of more than 80 characters, for which the buffer of the AES is too small.
@@ -29,6 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import common
+import alerts
 import dialogs
 import objdraw
 import palettes
@@ -37,6 +40,7 @@ from objdraw import G_CICON, G_USERDEF
 
 AT = 16                                # where dialogs are drawn, in pixels from the top left
 STACK = 16384
+WAIT = 60                              # frames until an alert is drawn
 BOOT = 90                              # seconds until the last picture has to be there
 MAX_TEMPLATE = 80
 BITS = [bytes(b >> (7 - i) & 1 for i in range(8)) for b in range(256)]
@@ -71,14 +75,14 @@ def machine_for(rom: bytes) -> Machine:
         more = len(rom) >= 1 << 18                             # see TARGET_192 and TARGET_256 in config.h
         return Machine('atari-st', None, 'st-high', 720, True, lines=more, icons=more)
     if version >= 0x400:
-        return Machine('falcon', None, 'vga16', 0, False, threed=version >= 0x402 and 'tos4', icons=True)  # not in QEMU, but in Hatari
+        return Machine('falcon', None, 'vga16', 0, False, threed='tos4' if version >= 0x402 else '', icons=True)  # not in QEMU, but in Hatari
     if version >= 0x300:                                       # TOS 3 does not run on the 68060 that this TT may have by default
-        return Machine('atari-tt', 'm68030', 'vga16', 1440, False, waits=True)
+        return Machine('atari-tt', 'm68030', 'vga16', 1440, False, threed='', waits=True)
     if version >= 0x205:
-        return Machine('atari-megaste', None, 'st-high', 1440, False, waits=True)
+        return Machine('atari-megaste', None, 'st-high', 1440, False, threed='', waits=True)
     if version < 0x104:
         sys.exit('Vor TOS 1.04 startet kein GEM-Programm von selbst.')
-    return Machine('atari-ste' if version >= 0x106 else 'atari-st', None, 'st-high', 720, False)
+    return Machine('atari-ste' if version >= 0x106 else 'atari-st', None, 'st-high', 720, False, threed='')
 
 
 FALCON_MODE = 0x1A                     # VGA, 80 columns, 16 colors: 640 × 480
@@ -111,19 +115,20 @@ def desktop_info(m: Machine) -> dict[str, str]:
 
 @dataclass(frozen=True)
 class Shot:
-    what: str                          # 'dialog', 'bar' (of a menu) or 'box'
-    tree: int
+    what: str                          # 'dialog', 'bar' (of a menu), 'box' or 'alert'
+    tree: int                          # of alerts the number among them
     obj: int = 0
 
     def __str__(self) -> str:
-        return f'{ {"dialog": "Dialog", "bar": "Menüleiste", "box": "Menükasten"}[self.what]} {self.tree}' + (f', Objekt {self.obj}' if self.obj else '')
+        return f'{ {"dialog": "Dialog", "bar": "Menüleiste", "box": "Menükasten", "alert": "Alert"}[self.what]} {self.tree}' + (f', Objekt {self.obj}' if self.obj else '')
 
 
 class Program:
     """68000 code with labels, as a file for GEMDOS."""
 
-    def __init__(self):
+    def __init__(self, buffer: int):
         self.code, self.labels, self.uses, self.blocks = bytearray(), {}, [], []
+        self.bss = STACK + buffer
 
     def words(self, *values: int):
         for v in values:
@@ -178,7 +183,7 @@ class Program:
     def file(self) -> bytes:
         self.code += bytes(len(self.code) % 2)
         n = len(self.code)
-        self.labels['stack'] = n + STACK - 4
+        self.labels['stack'], self.labels['buffer'] = n + STACK - 4, n + STACK
         for at, name in self.uses:
             self.code[at:at + 4] = self.labels[name].to_bytes(4, 'big')
         places = sorted(at for at, _ in self.uses)
@@ -186,11 +191,42 @@ class Program:
         for at in places[1:]:                                  # distances for relocating, 1 means 254 further
             table += b'\1' * ((at - last - 1) // 254) + bytes([(at - last - 1) % 254 + 1])
             last = at
-        return struct.pack('>HIIIIIIH', 0x601A, n, 0, STACK, 0, 0, 0, 0) + self.code + table + b'\0'
+        return struct.pack('>HIIIIIIH', 0x601A, n, 0, self.bss, 0, 0, 0, 0) + self.code + table + b'\0'
 
 
-def program(shots: list[Shot], size: int) -> bytes:
-    p = Program()
+def _alerts(p: Program, size: int):
+    """
+    form_alert() returns only after a key: a routine in the vertical blank copies the screen
+    some time after the call and puts a Return into the keyboard buffer.
+    """
+    p.words(0x3F3C, 1, 0x3F3C, 14, 0x4E4E, 0x588F, 0x23C0); p.ref('keys')              # Iorec(1)
+    p.words(0x3F3C, 34, 0x4E4E, 0x548F, 0x23C0); p.ref('vectors')                      # Kbdvbase
+    p.words(0x4879); p.ref('install'); p.words(0x3F3C, 38, 0x4E4E, 0x5C8F)             # Supexec
+    p.words(0x6000); jump = len(p.code); p.words(0)                                    # bra behind the routines
+    p.label('install')                                         # mouse to the top left corner, away from the alerts
+    p.words(0x7E09)                                            # moveq #9,d7
+    loop = len(p.code)
+    p.words(0x2279); p.ref('vectors')                          # movea.l vectors,a1; movea.l 16(a1),a1; lea packet,a0
+    p.words(0x2269, 16, 0x41F9); p.ref('packet')
+    p.words(0x2F07, 0x2F08, 0x4E91, 0x588F, 0x2E1F, 0x51CF)    # save d7; mousevec(a0); dbra d7,loop
+    p.words(loop - len(p.code))
+    p.words(0x2078, 0x456, 0x4A98, 0x66FC, 0x213C); p.ref('frame')                     # into the first free place of _vblqueue
+    p.words(0x4E75)
+    p.label('frame')
+    p.words(0x4A79); p.ref('count'); p.words(0x6602, 0x4E75)   # tst.w count; return if 0
+    p.words(0x5379); p.ref('count'); p.words(0x6702, 0x4E75)   # subq.w #1,count; return if not yet 0
+    p.words(0x2079); p.ref('screen'); p.words(0x43F9); p.ref('buffer')
+    p.words(0x203C); p.long(size // 4)
+    p.words(0x22D8, 0x5380, 0x66FA)                            # move.l (a0)+,(a1)+
+    p.words(0x2079); p.ref('keys')
+    p.words(0x3028, 8, 0x5840, 0xB068, 4, 0x6502, 0x7000)      # next place in the ring buffer
+    p.words(0x2250, 0x23BC, 0x001C, 0x000D, 0, 0x3140, 8, 0x4E75)
+    p.code[jump:jump + 2] = (len(p.code) - jump).to_bytes(2, 'big')
+
+
+def program(shots: list[Shot], size: int, texts: list[bytes]) -> bytes:
+    """texts: of all alerts."""
+    p = Program(size)
     p.words(0x206F, 4, 0x4FF9); p.ref('stack')                 # movea.l 4(sp),a0; lea stack,sp
     p.words(0x2F3C); keep = len(p.code); p.long(0)             # Mshrink(0, a0, what is needed)
     p.words(0x2F08, 0x4267, 0x3F3C, 0x4A, 0x4E41, 0x4FEF, 12)
@@ -201,9 +237,12 @@ def program(shots: list[Shot], size: int) -> bytes:
     p.create('failed'); p.close(); p.end()
     p.code[jump] = len(p.code) - jump - 1
     p.aes('mouse', 78, [256], [None])                          # graf_mouse(M_OFF)
+    if any(s.what == 'alert' for s in shots):
+        _alerts(p, size)
     for i, s in enumerate(shots):
-        p.aes(f'get{i}', 112, [0, s.tree], [], 1)              # rsrc_gaddr(R_TREE)
-        p.words(0x23F9); p.ref(f'addrout_get{i}'); p.ref(f'addrin_draw{i}')
+        if s.what != 'alert':
+            p.aes(f'get{i}', 112, [0, s.tree], [], 1)          # rsrc_gaddr(R_TREE)
+            p.words(0x23F9); p.ref(f'addrout_get{i}'); p.ref(f'addrin_draw{i}')
         if s.what == 'dialog':
             p.words(0x2079); p.ref(f'addrin_draw{i}')          # ob_x and ob_y of the root
             p.words(0x317C, AT, 16, 0x317C, AT, 18)
@@ -215,34 +254,47 @@ def program(shots: list[Shot], size: int) -> bytes:
         p.words(0x4298, 0x5381, 0x66FA)
         if s.what == 'bar':
             p.aes(f'draw{i}', 30, [1], [None])                 # menu_bar
+        elif s.what == 'alert':
+            p.words(0x33FC, WAIT); p.ref('count')              # move.w #WAIT,count
+            p.aes(f'draw{i}', 52, [1], [f'text{i}'])           # form_alert
         else:
             p.aes(f'draw{i}', 42, [s.obj, 8, 0, 0, 640, 480], [None])        # objc_draw
         p.create(f'name{i}')
-        p.words(0x2F39); p.ref('screen')                       # Fwrite(d6, size, screen)
+        if s.what == 'alert':                                  # Fwrite(d6, size, screen or buffer)
+            p.words(0x2F3C); p.ref('buffer')
+        else:
+            p.words(0x2F39); p.ref('screen')
         p.words(0x2F3C); p.long(size)
         p.words(0x3F06, 0x3F3C, 0x40, 0x4E41, 0x4FEF, 12)
         p.close()
     p.end()
     p.tables()
-    p.label('screen')
-    p.long(0)
+    for name in ('screen', 'keys', 'vectors', 'count'):
+        p.label(name)
+        p.long(0)
+    p.label('packet')
+    p.code += b'\xf8\x81\x81\0'                               # the mouse has moved by -127, -127
+    for i, s in enumerate(shots):
+        if s.what == 'alert':
+            p.label(f'text{i}')
+            p.code += texts[s.tree] + b'\0'
     for name, text in (('resource', 'REAL.RSC'), ('failed', 'FAILED'), *((f'name{i}', f'S{i}.BIN') for i in range(len(shots)))):
         p.label(name)
         p.code += text.encode() + b'\0'
     p.code += bytes(len(p.code) % 2)
-    p.code[keep:keep + 4] = (len(p.code) + STACK + 256).to_bytes(4, 'big')
+    p.code[keep:keep + 4] = (len(p.code) + p.bss + 256).to_bytes(4, 'big')
     return p.file()
 
 
 # --------------------------------------------------------------------------- Running it
 
-def run(qemu: str, rom: Path, m: Machine, resource: bytes, shots: list[Shot]) -> tuple[list[bytes], str]:
+def run(qemu: str, rom: Path, m: Machine, resource: bytes, shots: list[Shot], texts: list[bytes]) -> tuple[list[bytes], str]:
     """The screen memory after each shot, and what went wrong."""
     with tempfile.TemporaryDirectory(dir=common.TMP) as folder:
         folder = Path(folder)
         disk = ['-i', str(folder / 'disk.img')]
         subprocess.run(['mformat', '-C', '-f', str(m.floppy), *disk, '::'], check=True)
-        files = {'REAL.PRG': program(shots, m.size), 'REAL.RSC': resource, **{n: t.encode('latin-1') for n, t in desktop_info(m).items()}}
+        files = {'REAL.PRG': program(shots, m.size, texts), 'REAL.RSC': resource, **{n: t.encode('latin-1') for n, t in desktop_info(m).items()}}
         for name, data in files.items():
             (folder / name).write_bytes(data)
         subprocess.run(['mcopy', *disk, *(str(folder / n) for n in files), '::'], check=True)
@@ -251,8 +303,8 @@ def run(qemu: str, rom: Path, m: Machine, resource: bytes, shots: list[Shot]) ->
             r = subprocess.run(['mtype', *disk, f'::{name}'], capture_output=True)
             return r.stdout if r.returncode == 0 else None
 
-        monitor = ',monitor=mono' if m.mode == 'st-high' else ''
-        q = subprocess.Popen([qemu, '-audiodev', 'none,id=still', '-M', f'{m.name}{monitor},fast-floppy=on,audiodev=still', *(['-cpu', m.cpu] if m.cpu else []),
+        monitor = 'mono' if m.mode == 'st-high' else 'color'
+        q = subprocess.Popen([qemu, '-audiodev', 'none,id=still', '-M', f'{m.name},monitor={monitor},fast-floppy=on,audiodev=still', *(['-cpu', m.cpu] if m.cpu else []),
                               '-bios', str(rom), '-drive', f'if=floppy,format=raw,file={folder / "disk.img"}', '-display', 'none', '-serial', 'none',
                               '-monitor', 'stdio'], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         start, why = time.time(), 'nicht alle Bilder kamen rechtzeitig'
@@ -278,14 +330,14 @@ def run(qemu: str, rom: Path, m: Machine, resource: bytes, shots: list[Shot]) ->
         return [fetch(f'S{i}.BIN') or b'' for i in range(len(shots))], why
 
 
-def run_falcon(hatari: str, rom: Path, m: Machine, resource: bytes, shots: list[Shot]) -> tuple[list[bytes], str]:
+def run_falcon(hatari: str, rom: Path, m: Machine, resource: bytes, shots: list[Shot], texts: list[bytes]) -> tuple[list[bytes], str]:
     """Like run(), with a folder as hard disk and settings of its own."""
     with tempfile.TemporaryDirectory(dir=common.TMP) as folder:
         disk, home = Path(folder) / 'disk', Path(folder) / 'home'
         disk.mkdir()
         (home / 'hatari').mkdir(parents=True)
         (home / 'hatari' / 'hatari.nvram').write_bytes(nvram())
-        for name, data in {'REAL.PRG': program(shots, m.size), 'REAL.RSC': resource, 'NEWDESK.INF': desktop_info(m)['NEWDESK.INF'].encode('latin-1')}.items():
+        for name, data in {'REAL.PRG': program(shots, m.size, texts), 'REAL.RSC': resource, 'NEWDESK.INF': desktop_info(m)['NEWDESK.INF'].encode('latin-1')}.items():
             (disk / name).write_bytes(data)
         q = subprocess.Popen([hatari, '--sound', 'off', '--confirm-quit', 'off', '--machine', 'falcon', '--dsp', 'none', '--monitor', 'vga', '--memsize', '4',
                               '--tos', str(rom), '--fast-forward', 'on', '--fast-boot', 'on', '--harddrive', str(disk)],
@@ -380,6 +432,20 @@ def picture(path: Path, ours: list[bytes], real: list[bytes], wrong: list[tuple[
     QImage(data, w, len(real), 3 * w, QImage.Format.Format_RGB888).save(str(path))
 
 
+def alert(raw: bytes, m: Machine, real: list[bytes]) -> tuple[objdraw.Screen, int, int]:
+    """Like drawing(). The AES chooses the place, so it is taken from the screen, which is empty but for the mouse in the corner."""
+    rows = [y for y in range(20, len(real)) if any(real[y])]
+    left = min((len(real[y]) - len(real[y].lstrip(b'\0')) for y in rows), default=0)
+    right = max((len(real[y].rstrip(b'\0')) for y in rows), default=0)
+    mode = objdraw.SCREEN_MODES[m.mode]
+    drawer = objdraw.Drawer(mode, m.threed, m.lines)
+    root = alerts.build(alerts.parse(raw), drawer, 1)
+    x, y = left, rows[0] if rows else 0
+    scr = objdraw.Screen(max(root.w + 6, right - left), max(root.h + 6, len(rows)), mode, x, y)
+    drawer.draw(scr, root, 3, 3)                               # the outline is 3 pixels wide
+    return scr, x, y
+
+
 def shots_of(doc: Document) -> tuple[list[Shot], int]:
     """What there is to draw, and how many trees are left out."""
     out, left_out = [], 0
@@ -391,6 +457,7 @@ def shots_of(doc: Document) -> tuple[list[Shot], int]:
             out += [Shot('box', i, b.obj) for b in dialogs.menu_parts(el.tree)[2]]
         elif el.kind != 'menu':
             out.append(Shot('dialog', i))
+    out += [Shot('alert', i) for i, _ in enumerate(doc.of_kind('alert'))]
     return out, left_out
 
 
@@ -401,6 +468,7 @@ def main() -> int:
     a.add_argument('--qemu', default='qemu-system-m68k')
     a.add_argument('--hatari', default='hatari', help='für TOS 4')
     a.add_argument('--cpu', help='anderer Prozessor, etwa m68060')
+    a.add_argument('--alerts', action='store_true', help='nur die Alerts')
     a.add_argument('--first', type=int, default=0, help='so viele Bilder überspringen')
     a.add_argument('--limit', type=int, default=40, help='höchstens so viele Bilder')
     a.add_argument('--pictures', type=Path, help='Ordner für Bilder der Unterschiede')
@@ -416,8 +484,16 @@ def main() -> int:
         sys.exit('Das große Format mit 32-Bit-Offsets lädt kein AES.')
     resource = doc.build()
     shots, left_out = shots_of(doc)
+    texts = [el.state.text for el in doc.of_kind('alert')]
+    if not m.emutos:                                           # Atari's TOS mixes up texts that are too long
+        long = [s for s in shots if s.what == 'alert' and alerts.parse(texts[s.tree]).warnings]
+        shots = [s for s in shots if s not in long]
+        if long:
+            print(f'Alerts mit zu langen Texten ausgelassen: {len(long)}')
+    if o.alerts:
+        shots, left_out = [s for s in shots if s.what == 'alert'], 0
     shots = shots[o.first:o.first + o.limit]
-    count = 40 if falcon else ((m.floppy - 40) * 1024 - len(resource)) // m.size                # pictures that fit on a disk
+    count = 40 if falcon else min(20, ((m.floppy - 40) * 1024 - len(resource)) // m.size)       # pictures that fit on a disk and into BOOT
     if not shots or count < 1:
         sys.exit('Es gibt nichts zu zeichnen.' if not shots else 'Die Datei ist zu groß für die Diskette.')
     if o.pictures:
@@ -425,8 +501,8 @@ def main() -> int:
     parts = [shots[i:i + count] for i in range(0, len(shots), count)]
     mode, equal, different, missing = objdraw.SCREEN_MODES[m.mode], 0, 0, 0
     with ThreadPoolExecutor(3) as pool:
-        for part, (raws, why) in zip(parts, pool.map(lambda part: run_falcon(o.hatari, o.rom, m, resource, part) if falcon else
-                                             run(o.qemu, o.rom, m, resource, part), parts)):
+        for part, (raws, why) in zip(parts, pool.map(lambda part: run_falcon(o.hatari, o.rom, m, resource, part, texts) if falcon else
+                                             run(o.qemu, o.rom, m, resource, part, texts), parts)):
             if why:
                 print(f'{m.name}: {why}')
             for shot, raw in zip(part, raws):
@@ -434,7 +510,11 @@ def main() -> int:
                     missing += 1
                     continue
                 real = registers(raw, mode)
-                ours, wrong = compare(real, *drawing(doc, shot, m))
+                ours, wrong = compare(real, *(alert(texts[shot.tree], m, real) if shot.what == 'alert' else drawing(doc, shot, m)))
+                if shot.what == 'alert' and not m.emutos and alerts.parse(texts[shot.tree]).icon:             # Atari's icons look different
+                    _, x, y = alert(texts[shot.tree], m, real)
+                    f = mode.font
+                    wrong = [(a, b) for a, b in wrong if not (0 <= a - x - 3 - f.width < 32 and 0 <= b - y - 3 - f.height < 32)]
                 equal += not wrong
                 if wrong:
                     different += 1
