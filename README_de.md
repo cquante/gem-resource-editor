@@ -275,13 +275,23 @@ Kommentare stehen in der RSO-Datei, dem Format von ORCS; andere Namensdateien ha
 der Editor sie beim Speichern an. Hat das Element oder Objekt einen Namen, erscheint der Kommentar auch in den
 Konstanten-Dateien: kurze in der Zeile der Konstanten, längere darüber, Umlaute dort als `ae`, `oe` und `ue`.
 
+### Hilfetexte für BubbleGEM
+
+BubbleGEM zeigt Hilfe in Sprechblasen; die Texte stehen in einer BGH-Datei neben der Resource. Der Editor liest `NAME.BGH` beim Öffnen
+und schreibt sie beim Speichern. Die Felder dafür liegen unter „Sprechblasen“, einem Reiter neben den Kommentaren (Strg+F2): ein Text für den Dialog,
+das Menü oder den Alert als Ganzes, einer für das gewählte Objekt und bei Alerts einer für jeden Knopf. Eine neue Zeile im Feld ist ein Zeilenumbruch in der Blase.
+
+Bekommen Bäume, Objekte oder Alerts neue Nummern, ziehen die Hilfetexte mit; alle anderen Zeilen der Datei bleiben, wie sie sind.
+„Gemeinsame Texte“ zeigt die Abschnitte `More` und `User`: `>12` in einem Hilfetext zeigt Text 12 aus `More`, die Texte in `User` ruft das Programm selbst ab.
+Ein Klick mit der rechten Maustaste im Testmodus zeigt die Sprechblase. Die binäre Form der Dateien (`#BGB`) meldet der Editor und lässt sie unverändert.
+
 ### Suchen und ersetzen
 
-Strg+F öffnet die Suche unter den Editoren. Sie durchsucht Texte, Schablonen, Namen und Kommentare der ganzen Resource,
+Strg+F öffnet die Suche unter den Editoren. Sie durchsucht Texte, Schablonen, Namen, Kommentare und Hilfetexte der ganzen Resource,
 auch noch nicht gespeicherte; `T3`, `T3.O14` und `S5` springen zu Baum, Objekt oder String mit dieser Nummer. Eingabetaste und
 Pfeiltasten gehen von Treffer zu Treffer, der Editor zeigt jeweils das Objekt.
 
-Ersetzt wird in allen angehakten Texten, Namen und Kommentare bleiben unberührt. Menüs passen sich den neuen Längen an, unterstrichene
+Ersetzt wird in allen angehakten Texten; Namen, Kommentare und Hilfetexte bleiben unberührt. Menüs passen sich den neuen Längen an, unterstrichene
 Tasten bleiben erhalten. Was einen Alert oder eine Schablone zerstören würde, wird ausgelassen und gemeldet.
 „Ersetzung zurücknehmen“ macht die letzte Ersetzung in allen Elementen auf einmal rückgängig.
 
@@ -370,6 +380,7 @@ Qt läuft ohne Fenster, und die Einstellungen des Editors bleiben unberührt.
 | `src/source.py` | Resource als Quelltext für C, Pascal und Assembler |
 | `src/texteditors.py` | Editoren für Strings, Alerts und TEDINFOs |
 | `src/compare.py`, `src/compareview.py` | Vergleich zweier Resourcen |
+| `src/bgh.py`, `src/helppanel.py` | Hilfetexte für BubbleGEM: Datei und Eingabe |
 | `src/notepanel.py` | Kommentare zu Elementen und Objekten |
 | `src/search.py`, `src/searchpanel.py` | Suchen und Ersetzen |
 | `src/translation.py`, `src/translationdialog.py` | Tabelle der Texte für Übersetzungen |

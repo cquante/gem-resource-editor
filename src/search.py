@@ -21,7 +21,7 @@ from texteditors import split_alert
 from translation import with_text
 from writer import TEXT_SIZE
 
-FIELDS = {'text': N_('Text'), 'template': N_('Schablone'), 'name': N_('Name'), 'note': N_('Kommentar'), 'number': N_('Nummer')}
+FIELDS = {'text': N_('Text'), 'template': N_('Schablone'), 'name': N_('Name'), 'note': N_('Kommentar'), 'help': N_('Hilfetext'), 'number': N_('Nummer')}
 MAX_HITS = 2000
 _PLACE = re.compile(r'([TS])(\d+)(?:\.O(\d+))?(?:\.M)?', re.I)
 
@@ -89,7 +89,11 @@ def find(doc: Document, query: Query) -> list[Hit]:
             note(e, None, 'name', e.name)
         if query.names and e.note:
             note(e, None, 'note', e.note.replace('\n', ' '))
+        if query.names and e.help[0]:
+            note(e, None, 'help', e.help[0])
         for o in e.state.objects if e.state is not None else ():
+            if query.names and o.help:
+                note(e, o.obj, 'help', o.help)
             if query.names and o.name:
                 note(e, o.obj, 'name', o.name)
             if query.names and o.note:
@@ -109,6 +113,9 @@ def find(doc: Document, query: Query) -> list[Hit]:
             note(e, None, 'name', e.name)
         if query.names and e.note:
             note(e, None, 'note', e.note.replace('\n', ' '))
+        for text in e.help if query.names else ():
+            if text:
+                note(e, None, 'help', text)
         note(e, None, 'text', rsc.to_edit(e.state.text), e)
         if e.kind == 'ted':
             note(e, None, 'template', rsc.to_edit(e.state.template), e)

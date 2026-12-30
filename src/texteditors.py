@@ -441,15 +441,22 @@ class AlertEditor(TextEditor):
         self.test_result.setText('')
         if on:
             mode, pal, threed = self.screen()
-            self.test_view.start(trial.alert(self.state.text, mode, threed, self.default.currentData()), pal)
+            self.test_view.start(trial.alert(self.state.text, mode, threed, self.default.currentData()), pal, help=self._bubble)
             if self.test_button.hasFocus() or self.default.hasFocus() or self.focusWidget() is None:
                 self.test_view.setFocus()
         else:
             self.test_view.start(None)
 
+    def _button(self, obj: int) -> int:
+        """Number of a button from 0; below that: another object. They are the last ones."""
+        return obj - len(self.test_view.trial.objs) + len(alerts.parse(self.state.text).buttons)
+
+    def _bubble(self, obj: int) -> str:
+        n, texts = self._button(obj) + 1, self.element.help
+        return self.doc.help_text(texts[n] if 0 < n < len(texts) else '') or self.doc.help_text(texts[0])
+
     def _happened(self, r: trial.Result):
-        buttons = alerts.parse(self.state.text).buttons
-        n = r.obj - len(self.test_view.trial.objs) + len(buttons)                 # they are the last objects
+        buttons, n = alerts.parse(self.state.text).buttons, self._button(r.obj)
         self.test_result.setText(tr('Neben den Alert geklickt: Das AES gibt nur einen Ton aus.') if r.kind == 'beep' else
                                  tr('form_alert() liefert {n}: „{text}“', n=n + 1, text=rsc.to_edit(buttons[n])))
 

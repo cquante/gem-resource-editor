@@ -268,13 +268,23 @@ Comments are kept in the RSO file, the format of ORCS; other name files have no 
 editor creates it when saving. If the element or object has a name, its comment also appears in the files of constants:
 short ones in the line of the constant, longer ones above it, in plain ASCII.
 
+### Help texts for BubbleGEM
+
+BubbleGEM shows help in speech bubbles; the texts are in a BGH file beside the resource. The editor reads `NAME.BGH` when opening
+and writes it when saving. The input fields are in “Speech bubbles”, a tab beside the comments (Ctrl+F2): one text for the dialog, menu or alert
+as a whole, one for the selected object, and with alerts one for each button. A new line in the field is a line break in the bubble.
+
+If trees, objects or alerts get new numbers, the help texts follow them; all other lines of the file stay as they are.
+“Common texts” lists the sections `More` and `User`: `>12` in a help text shows text 12 of `More`, and the program itself asks for those in `User`.
+A click with the right mouse button in the test mode shows the bubble. The binary form of the files (`#BGB`) is reported and left alone.
+
 ### Find and replace
 
-Ctrl+F opens the search below the editors. It covers texts, templates, names and comments of the whole resource,
+Ctrl+F opens the search below the editors. It covers texts, templates, names, comments and help texts of the whole resource,
 including unsaved ones; `T3`, `T3.O14` and `S5` jump to the tree, object or string with that number. Return and the arrow keys go from hit
 to hit, and the editor shows the object.
 
-All checked texts are replaced, names and comments are left alone. Menus adjust to the new lengths, and underlined keys are kept.
+All checked texts are replaced; names, comments and help texts are left alone. Menus adjust to the new lengths, and underlined keys are kept.
 Whatever would destroy an alert or a template is left out and reported. “Take back replacement” undoes the last
 replacement in all elements at once.
 
@@ -363,6 +373,7 @@ Qt runs without a window, and the editor's settings are left untouched.
 | `src/source.py` | resource as source code for C, Pascal and assembler |
 | `src/texteditors.py` | editors for strings, alerts and TEDINFOs |
 | `src/compare.py`, `src/compareview.py` | comparison of two resources |
+| `src/bgh.py`, `src/helppanel.py` | help texts for BubbleGEM: file and input |
 | `src/notepanel.py` | comments on elements and objects |
 | `src/search.py`, `src/searchpanel.py` | find and replace |
 | `src/translation.py`, `src/translationdialog.py` | table of texts for translations |

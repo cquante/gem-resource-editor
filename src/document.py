@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Callable
 
 import alerts
+import bgh
 import dialogs
 import header
 import mforms
@@ -37,6 +38,7 @@ from rsc import Bitmap, Item, Variant
 ICON_WORDS = ('xchar', 'ychar', 'xicon', 'yicon', 'xtext', 'ytext', 'wtext', 'htext')
 KIND_NAMES = {'icon': 'ICONBLK', 'cicon': 'CICONBLK', 'image': 'BITBLK', 'cursor': 'MFORM'}
 MAX_UNDO = 200
+NO_HELP = ('',) * (1 + bgh.BUTTONS)
 
 
 @dataclass(frozen=True)
@@ -219,6 +221,8 @@ class Element:
     saved_name: str = ''
     note: str = ''                     # comment, kept in the RSO file
     saved_note: str = ''
+    help: tuple[str, ...] = NO_HELP    # texts for BubbleGEM: of the tree or alert itself, and of the buttons of an alert
+    saved_help: tuple[str, ...] = NO_HELP
     nameable: bool = True              # has an entry of its own in name files
 
     @property
@@ -229,7 +233,7 @@ class Element:
     @property
     def modified(self) -> bool:
         return not self.new if self.gone else self.state != self.saved or (
-            self.nameable and (self.name, self.note) != (self.saved_name, self.saved_note))
+            self.nameable and (self.name, self.note, self.help) != (self.saved_name, self.saved_note, self.saved_help))
 
 
 @dataclass(eq=False)
@@ -497,7 +501,34 @@ class Document:
             for e in elements:
                 if e.nameable:
                     e.note = e.saved_note = self.names.notes.get((table, e.index, 0), '')
+        self._read_help()
         self.relink()
+
+    def _read_help(self) -> None:
+        """The texts for BubbleGEM, each to its owner; those of the sections More and User belong to the whole file."""
+        self.help_path = None if self.untitled else bgh.find(self.path)
+        self.help_error = ''
+        self.help_extra: bgh.Texts = {}
+        self.saved_help_extra: bgh.Texts = {}
+        self._help_strays: set[bgh.Key] = set()      # nothing in the resource has these numbers
+        if self.help_path is None:
+            return
+        try:
+            texts = bgh.read(self.help_path.read_bytes())
+        except (bgh.BghError, OSError) as e:
+            self.help_error = str(e)
+            return
+        self.help_extra = {k: texts.pop(k) for k in list(texts) if k[0] in ('More', 'User')}
+        self.saved_help_extra = self.help_extra
+        for el in self.trees:
+            el.help = el.saved_help = (texts.pop(('Dial', el.index, bgh.OWN), ''), *NO_HELP[1:])
+            if el.state is not None:
+                el.state = el.saved = TreeState(tuple(replace(o, help=texts.pop(('Dial', el.index, o.obj), '')) for o in el.state.objects))
+                el.in_file = el.state.objects
+        for el in self.all_texts:
+            if el.kind != 'ted':
+                el.help = el.saved_help = tuple(texts.pop(('Alert', el.index, n), '') for n in (bgh.OWN, *range(1, 1 + bgh.BUTTONS)))
+        self._help_strays = set(texts)
 
     def _read_notes(self) -> None:
         """Comments are only in RSO files, even if the names come from another one."""
@@ -642,7 +673,7 @@ class Document:
 
     @property
     def modified(self) -> bool:
-        return any(e.modified for e in self.elements)
+        return self.help_extra != self.saved_help_extra or any(e.modified for e in self.elements)
 
     # ------------------------------------------------------------------ Editing
 
@@ -650,26 +681,28 @@ class Document:
         for fn in list(self.listeners):
             fn(el)
 
-    def edit(self, el: Element, state, merge: object = None, name: str | None = None, note: str | None = None) -> None:
-        """New state, name or comment. merge: the same key as last time combines both into one undo step."""
+    def edit(self, el: Element, state, merge: object = None, name: str | None = None, note: str | None = None,
+             help: tuple[str, ...] | None = None) -> None:
+        """New state, name, comment or help text. merge: the same key as last time combines both into one undo step."""
         name = el.name if name is None or not el.nameable else name
         note = el.note if note is None or not el.nameable else note
-        if state == el.state and (name, note) == (el.name, el.note):
+        help = el.help if help is None or not el.nameable else help
+        if state == el.state and (name, note, help) == (el.name, el.note, el.help):
             return
         if merge is None or merge != el.merge_key or not el.undo:
-            el.undo.append((el.state, el.name, el.note))
+            el.undo.append((el.state, el.name, el.note, el.help))
             del el.undo[:-MAX_UNDO]
         el.redo.clear()
         el.merge_key = merge
-        self._set(el, state, name, note)
+        self._set(el, state, name, note, help)
 
     def rename(self, el: Element, name: str) -> None:
         self.edit(el, el.state, name=name)
 
-    def _set(self, el: Element, state, name: str, note: str) -> None:
+    def _set(self, el: Element, state, name: str, note: str, help: tuple[str, ...]) -> None:
         el.state = state
         if el.nameable:
-            el.name, el.note = name, note
+            el.name, el.note, el.help = name, note, help
         el.sync()
         if isinstance(el, TreeElement):
             self.relink()
@@ -679,13 +712,13 @@ class Document:
         if el.gone:
             self.restore(el)
         elif el.undo:
-            el.redo.append((el.state, el.name, el.note))
+            el.redo.append((el.state, el.name, el.note, el.help))
             el.merge_key = None
             self._set(el, *el.undo.pop())
 
     def redo(self, el: ImageElement) -> None:
         if el.redo:
-            el.undo.append((el.state, el.name, el.note))
+            el.undo.append((el.state, el.name, el.note, el.help))
             el.merge_key = None
             self._set(el, *el.redo.pop())
 
@@ -694,7 +727,7 @@ class Document:
         if el.gone:
             self.restore(el)
         if el.saved is not None:                               # what is new has nothing to go back to
-            self.edit(el, el.saved, name=el.saved_name, note=el.saved_note)
+            self.edit(el, el.saved, name=el.saved_name, note=el.saved_note, help=el.saved_help)
 
     def _append(self, el: Element) -> None:
         """Enter an element with the next free number."""
@@ -804,7 +837,7 @@ class Document:
                 continue
             for a, b in zip(el.state.objects, new.objects):
                 ok = ok and (b.ref is None if a.ref is None else now.get(id(a.ref)) is b.ref) and (
-                    replace(a, ref=None, name='', note='') == replace(b, ref=None, name='', note=''))
+                    replace(a, ref=None, name='', note='', help='') == replace(b, ref=None, name='', note='', help=''))
         if not ok:
             raise writer.WriteError(tr('Gegenprobe fehlgeschlagen: Die neu erzeugte Datei enthält nicht den '
                                        'Arbeitsstand. Es wurde nichts geschrieben.'))
@@ -885,6 +918,63 @@ class Document:
                 note(('image', i, 0), el, rsc.DEF_IMAGE)
         return full, changed
 
+    def numbered_help(self) -> tuple[bgh.Texts, bgh.Texts]:
+        """All help texts, and only the changed ones (empty: removed), with the numbers they have after saving."""
+        full: bgh.Texts = {}
+        changed: bgh.Texts = {}
+
+        def add(key: bgh.Key, text: str, before: str):
+            if text:
+                full[key] = text
+            if text != before or key in self._help_strays:     # an old text without an owner must not find one by chance
+                changed[key] = text
+
+        for i, el in enumerate(e for e in self.trees if not e.gone):
+            add(('Dial', i, bgh.OWN), el.help[0], el.saved_help[0])
+            before = {o.obj: o.help for o in el.in_file}
+            for o in el.state.objects if el.state is not None else ():
+                add(('Dial', i, o.obj), o.help, before.get(o.src.obj, ''))
+        for i, el in enumerate(e for e in self.all_texts if e.kind != 'ted' and not e.gone):
+            for n, text, before in zip((bgh.OWN, *range(1, 1 + bgh.BUTTONS)), el.help, el.saved_help):
+                add(('Alert', i, n), text, before)
+        for key in {**self.saved_help_extra, **self.help_extra}:
+            add(key, self.help_extra.get(key, ''), self.saved_help_extra.get(key, ''))
+        return full, changed
+
+    def set_help_extra(self, texts: bgh.Texts) -> None:
+        """The texts of the sections More and User."""
+        texts = {k: t for k, t in texts.items() if t}
+        if texts != self.help_extra:
+            self.help_extra = texts
+            self.notify(None)
+
+    @property
+    def common_help(self) -> dict[int, str]:
+        """The texts others can refer to, by number."""
+        return {n: t for (section, group, n), t in self.help_extra.items() if section == 'More' and not group and n != bgh.OWN}
+
+    def help_text(self, text: str) -> str:
+        """What the bubble shows for a text, which may refer to a common one; empty if that is missing."""
+        n = bgh.link(text)
+        return text if n is None else self.common_help.get(n, '')
+
+    def _help_file(self, target: Path, moves: namefiles.Moves, elsewhere: bool) -> tuple[Path, bytes | None, str] | None:
+        """Where to write the help file, its contents (None if this is not possible) and why not; None if there is nothing to do."""
+        full, changed = self.numbered_help()
+        old = None if self.untitled else bgh.find(self.path)
+        if old is None:
+            to = target.with_suffix('.BGH' if target.suffix.isupper() else '.bgh')
+            return (to, bgh.new_file(full), '') if full else None
+        if not (moves or changed or elsewhere):
+            return None
+        to = target.with_suffix(old.suffix) if elsewhere else old
+        try:
+            data = old.read_bytes()
+            new = data if not (moves or changed) else bgh.update(data, moves, changed)
+            return (to, new, '') if elsewhere or new != data else None
+        except (bgh.BghError, OSError, ValueError) as e:
+            return to, None, tr('{name}: Hilfetexte nicht angepasst: {why}', name=old.name, why=e)
+
     @property
     def name_limit(self) -> int:
         """Room for a name in the file the names are read from, or in the one that will be created."""
@@ -959,8 +1049,16 @@ class Document:
         elsewhere = target != self.path.resolve()
         found = [] if self.untitled else namefiles.siblings(self.path)
         names = [(p, namefiles.patch(p, moves, changed, new_comments)) for p in found] if moves or changed or new_comments or elsewhere else []
+        help_file = self._help_file(target, moves, elsewhere)
         backup = self._write(target, data)
         notes = []
+        if help_file is not None:
+            try:
+                notes.append(help_file[2])
+                if help_file[1] is not None:
+                    self._write(*help_file[:2])
+            except OSError as e:
+                notes.append(f'{help_file[0].name}: {e}')
         for p, content in names:
             to = target.with_suffix(p.suffix) if elsewhere else p
             try:
@@ -984,9 +1082,17 @@ class Document:
         except (OSError, ValueError) as e:                     # the resource itself has been written
             notes.append(str(e))
         self.name_notes = [n for n in notes if n]
+        texts = self.numbered_help()[0]
         self._settle(fresh, data, moves)
         self.path, self.untitled = Path(path or self.path), False
         self.names_path = rsc.find_names(self.path)
+        self.help_path = bgh.find(self.path)
+        self._help_strays = set()
+        if self.help_path is not None:
+            try:
+                self._help_strays = set(bgh.read(self.help_path.read_bytes())) - set(texts)
+            except (bgh.BghError, OSError):
+                pass                                           # has been reported
         self.notify(None)
         return backup
 
@@ -996,14 +1102,15 @@ class Document:
         and numbers are new. What was deleted is dropped.
         """
         self.names = moves.apply(self.names)
+        self.saved_help_extra = self.help_extra
         for e in self.images + self.all_texts:
             if e.gone or not getattr(e, 'live', True):         # undoing in a tree may bring them back as new ones
-                e.saved, e.offset, e.gone, e.saved_name, e.saved_note = None, -1, False, '', ''
+                e.saved, e.offset, e.gone, e.saved_name, e.saved_note, e.saved_help = None, -1, False, '', '', NO_HELP
                 if isinstance(e, ImageElement):
                     e.cicon_index, e.nameable = None, e.kind in ('image', 'cursor')
             elif e.state is not None:
                 new = fresh.now[id(e)]
-                e.offset, e.saved, e.saved_name, e.saved_note = new.offset, e.state, e.name, e.note
+                e.offset, e.saved, e.saved_name, e.saved_note, e.saved_help = new.offset, e.state, e.name, e.note, e.help
                 if isinstance(e, ImageElement):
                     e.items, e.cicon_index, e.nameable = new.items, new.cicon_index, new.nameable
                     e.sync()
@@ -1027,7 +1134,7 @@ class Document:
         self.trees = [e for e in self.trees if not e.gone]
         for el, tree in zip(self.trees, fresh.res.trees):
             el.tree, el.index, el.saved, el.regular = tree, tree.index, el.state, is_regular(tree, fresh.res)
-            el.saved_name, el.saved_note = el.name, el.note
+            el.saved_name, el.saved_note, el.saved_help = el.name, el.note, el.help
             if el.state is not None:
                 for src in [o.src for o in el.in_file]:        # undo may bring deleted objects back as new ones
                     src.obj = None

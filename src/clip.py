@@ -22,11 +22,12 @@ from dataclasses import dataclass, field, replace
 
 from PyQt6.QtCore import QMimeData
 
+import bgh
 import create
 import header
 import namefiles
 import rsc
-from document import Document, Element, ImageElement, ImageState, TextState, TreeElement, level_colors, read_state
+from document import NO_HELP, Document, Element, ImageElement, ImageState, TextState, TreeElement, level_colors, read_state
 from i18n import tr
 from objdraw import G_IBOX
 from objtree import ObjState, TreeState, extract, insert
@@ -67,6 +68,7 @@ class Clip:
     entries: list[Entry]
     pixels: Pixels | None = None
     objects: Entry | None = None       # a tree whose root holds the copied objects
+    common: dict[int, str] = field(default_factory=dict)      # help texts the copied ones may refer to
 
     def cutout(self, planes: int, mono: bool, pal) -> Pixels | None:
         """For the pixel editor: the copied pixels, or the image in the level that suits best."""
@@ -104,22 +106,24 @@ def bundle(state: TreeState, objs: list[int], places: list[tuple[int, int]], siz
     return out
 
 
-def _packed(kind: str, state, name: str = '', note: str = '') -> dict:
+def _packed(kind: str, state, name: str = '', note: str = '', help: tuple[str, ...] = ()) -> dict:
     """An element in a resource of its own; writing many into a single one would take long."""
     small = Document('clip.rsc', create.empty_file(large=True))
     new = _transfer(small, kind, state, {})
     data = small.build()
     fresh = small.verify(data)
-    out = {'kind': kind, 'name': name, 'note': note, 'rsc': base64.b64encode(data).decode()}
+    out = {'kind': kind, 'name': name, 'note': note, 'help': list(help), 'rsc': base64.b64encode(data).decode()}
     if isinstance(state, TreeState):
-        return {**out, 'at': ['tree', 0], 'objects': [o.name for o in state.objects], 'notes': [o.note for o in state.objects]}
+        return {**out, 'at': ['tree', 0], 'objects': [o.name for o in state.objects], 'notes': [o.note for o in state.objects],
+                'helps': [o.help for o in state.objects]}
     read = fresh.now[id(new)]
     return {**out, 'at': [read.kind if isinstance(state, ImageState) else 'string', read.index]}
 
 
-def encode(elements: list[Element], pixels: Pixels | None = None, objects: TreeState | None = None) -> bytes:
-    """objects: see bundle(). Raises writer.WriteError if something does not fit into a resource."""
-    out: dict = {'version': VERSION, 'elements': [_packed(e.kind, e.state, e.name or getattr(e, 'object_name', '') or getattr(e, 'hint', ''), e.note) for e in elements]}
+def encode(elements: list[Element], pixels: Pixels | None = None, objects: TreeState | None = None, common: dict[int, str] | None = None) -> bytes:
+    """objects: see bundle(); common: help texts others refer to. Raises writer.WriteError if something does not fit into a resource."""
+    out: dict = {'version': VERSION, 'elements': [_packed(e.kind, e.state, e.name or getattr(e, 'object_name', '') or getattr(e, 'hint', ''), e.note, e.help) for e in elements],
+                 'common': list((common or {}).items())}
     if objects is not None:
         out['objects'] = _packed('dialog', objects)
     if pixels is not None:
@@ -129,10 +133,11 @@ def encode(elements: list[Element], pixels: Pixels | None = None, objects: TreeS
     return json.dumps(out).encode()
 
 
-def mime(elements: list[Element], pixels: Pixels | None = None, image=None, objects: TreeState | None = None) -> QMimeData:
+def mime(elements: list[Element], pixels: Pixels | None = None, image=None, objects: TreeState | None = None,
+         common: dict[int, str] | None = None) -> QMimeData:
     """image: what other programs get to see (QImage)."""
     out = QMimeData()
-    out.setData(MIME, encode(elements, pixels, objects))
+    out.setData(MIME, encode(elements, pixels, objects, common))
     if image is not None:
         out.setImageData(image)
     texts = [rsc.to_edit(e.state.text) for e in elements if isinstance(e.state, TextState)]
@@ -164,6 +169,11 @@ def _note(v) -> str:
     return namefiles.clean_note(v) if isinstance(v, str) else ''
 
 
+def _help(v) -> str:
+    text = bgh.clean(v).rstrip() if isinstance(v, str) else ''
+    return '' if text == '^' else text
+
+
 def _decode(d: dict) -> Clip | None:
     if d['version'] != VERSION:
         return None
@@ -172,7 +182,7 @@ def _decode(d: dict) -> Clip | None:
     if objects and not (isinstance(objects.el.state, TreeState) and objects.el.state.get(0).children):
         raise ValueError('objects')
     pixels = _pixels(d['pixels']) if d.get('pixels') else None
-    return Clip(entries, pixels, objects) if entries or pixels or objects else None
+    return Clip(entries, pixels, objects, {int(n): _help(t) for n, t in d.get('common', ())}) if entries or pixels or objects else None
 
 
 def _entry(e: dict) -> Entry:
@@ -191,9 +201,11 @@ def _entry(e: dict) -> Entry:
     if isinstance(el, ImageElement) and el.kind != kind:                        # only the kind was guessed wrong
         el.state = read_state(el.items[0], kind)
     el.note = _note(e.get('note'))
+    el.help = tuple([_help(t) for t in e.get('help', ())] + list(NO_HELP))[:len(NO_HELP)]
     if isinstance(el.state, TreeState):
         notes = list(e.get('notes', ())) + [''] * len(el.state.objects)
-        el.state = TreeState(tuple(replace(o, note=_note(n)) for o, n in zip(el.state.objects, notes)))
+        helps = list(e.get('helps', ())) + [''] * len(el.state.objects)
+        el.state = TreeState(tuple(replace(o, note=_note(n), help=_help(h)) for o, n, h in zip(el.state.objects, notes, helps)))
     return Entry(el, kind, _name(e['name']), [_name(n) for n in e.get('objects', ())])
 
 
@@ -217,7 +229,7 @@ def shared_images(doc: Document, clip: Clip) -> list[ImageElement]:
     """The copied images, for objects to show them."""
     out = []
     for e in clip.entries:
-        name = _named(doc, e)[0]
+        name = _named(doc, e, clip.common)[0]
         el = _shared(doc, e.kind, e.el.state)
         el.hint = el.hint or name
         out.append(el)
@@ -256,20 +268,26 @@ def _transfer(doc: Document, kind: str, state, images: dict[int, ImageElement], 
     return doc.add(kind, create.fitting(state), name, quiet=True)
 
 
-def _named(doc: Document, e: Entry) -> tuple[str, object]:
+def own_help(doc: Document, text: str, common: dict[int, str]) -> str:
+    """A help text of another file: where its number means something else here, the text itself takes its place."""
+    n = bgh.link(text)
+    return text if n is None or n not in common or doc.common_help.get(n) == common[n] else common[n]
+
+
+def _named(doc: Document, e: Entry, common: dict[int, str]) -> tuple[str, object]:
     """Name and state of the entry; names only as far as the file does not have them yet."""
     taken = {n for n, _ in doc.numbered_names()[0].values()}
     free = lambda n: n if n and n not in taken and len(n) <= doc.name_limit else ''
     state = e.el.state
     if isinstance(state, TreeState):
         names = e.objects + [''] * len(state.objects)
-        state = TreeState(tuple(replace(o, name=free(n)) for o, n in zip(state.objects, names)))
+        state = TreeState(tuple(replace(o, name=free(n), help=own_help(doc, o.help, common)) for o, n in zip(state.objects, names)))
     return free(e.name), state
 
 
 def paste_objects(doc: Document, clip: Clip) -> list[list[ObjState]]:
     """The copied objects, each with everything below it, to be inserted into a tree of the file."""
-    state = adopted(doc, _named(doc, clip.objects)[1])
+    state = adopted(doc, _named(doc, clip.objects, clip.common)[1])
     return [extract(state, c, names=True) for c in state.get(0).children]
 
 
@@ -278,10 +296,11 @@ def paste(doc: Document, clip: Clip, own=lambda o: None) -> list[Element]:
     images: dict[int, ImageElement] = {}
     out = []
     for e in clip.entries:
-        name, state = _named(doc, e)
+        name, state = _named(doc, e, clip.common)
         out.append(_transfer(doc, e.kind, state, images, name, own))
         if out[-1].nameable:
             out[-1].note = e.el.note
+            out[-1].help = tuple(own_help(doc, t, clip.common) for t in e.el.help)
     if out:
         doc.notify(out[-1])
     return out

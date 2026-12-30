@@ -35,7 +35,7 @@ class SearchPanel(QWidget):
         self.what.setPlaceholderText(tr('Text oder Name; auch T3 (Baum), T3.O14 (Objekt), S5 (String)'))
         self.what.textChanged.connect(lambda _: self._later())
         self.what.installEventFilter(self)
-        self.case, self.word, self.names = (QCheckBox(tr(t)) for t in ('Groß/klein beachten', 'Ganze Wörter', 'Namen und Kommentare'))
+        self.case, self.word, self.names = (QCheckBox(tr(t)) for t in ('Groß/klein beachten', 'Ganze Wörter', 'Namen, Kommentare, Hilfetexte'))
         self.names.setChecked(True)
         for box in (self.case, self.word, self.names):
             box.toggled.connect(lambda _: self.refresh())

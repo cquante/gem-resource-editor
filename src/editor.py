@@ -45,6 +45,7 @@ from compareview import ComparisonView
 from document import Document, Element, ImageElement, TextElement, TreeElement, level_colors
 from i18n import N_, tr
 from imageeditor import IMAGE_FILTER, ImageEditor
+from helppanel import HelpPanel
 from notepanel import NotePanel
 from objecteditor import IMAGE_OBJECTS, ObjectEditor, grow_objects
 from palettes import PALETTES
@@ -54,7 +55,7 @@ from translationdialog import LanguagesDialog, TranslationDialog
 from views import KEY, CategoryView, ElementTree, ErrorView, FileOverview, GoneView, NameDelegate
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.30'
+VERSION = '0.31'
 TABLE_FILES = N_('Tabellen (*.csv *.CSV *.tsv *.txt);;Alle Dateien (*)')
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
@@ -114,6 +115,18 @@ class MainWindow(QMainWindow):
         self.notes_dock.setWidget(self.notes)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.notes_dock)
 
+        self.help = HelpPanel()
+        self.help_dock = QDockWidget(tr('Sprechblasen'))
+        self.help_dock.setObjectName('help')
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QScrollArea.Shape.NoFrame)
+        area.setWidget(self.help)
+        self.help_dock.setWidget(area)
+        self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.help_dock)
+        self.tabifyDockWidget(self.notes_dock, self.help_dock)
+        self.notes_dock.raise_()
+
         self.search = SearchPanel()
         self.search.chosen.connect(self._open_hit)
         self.search.status.connect(lambda text: self.statusBar().showMessage(text, 12000))
@@ -169,6 +182,9 @@ class MainWindow(QMainWindow):
         if self.settings.value('geometry') is not None:
             self.restoreGeometry(self.settings.value('geometry'))
             self.restoreState(self.settings.value('windowState'))
+            if not self.settings.value('dock/help', False, type=bool):                        # new since the layout was stored
+                self.tabifyDockWidget(self.notes_dock, self.help_dock)
+                self.notes_dock.raise_()
         else:
             self.resizeDocks([self.tree_dock], [270], Qt.Orientation.Horizontal)
             self.resizeDocks([self.tree_dock, self.notes_dock], [600, 170], Qt.Orientation.Vertical)
@@ -248,6 +264,7 @@ class MainWindow(QMainWindow):
         self.a_search = act(m, 'edit-find', N_('Suchen und ersetzen …'), self.start_search, QKeySequence.StandardKey.Find)
         self.a_rename = act(m, '', N_('Umbenennen'), self.rename_current, 'F2')
         self.a_note = act(m, '', N_('Kommentieren'), self.comment_current, 'Shift+F2')
+        self.a_help = act(m, '', N_('Hilfetext für BubbleGEM'), self.help_current, 'Ctrl+F2')
         self.a_clip_copy = act(m, 'edit-copy', N_('Element kopieren'), self.copy_to_clipboard, 'Ctrl+Shift+C')
         self.a_clip_paste = act(m, 'edit-paste', N_('Element einfügen'), self.paste_clipboard, 'Ctrl+Shift+V')
         self.a_replace = act(m, '', N_('Durch Zwischenablage ersetzen'), self.replace_by_clipboard)
@@ -276,6 +293,7 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction(self.tree_dock.toggleViewAction())
         m.addAction(self.notes_dock.toggleViewAction())
+        m.addAction(self.help_dock.toggleViewAction())
         m.addAction(self.search_dock.toggleViewAction())
         self.dock_actions = {}
         for key, title in DOCKS:
@@ -448,7 +466,7 @@ class MainWindow(QMainWindow):
         """Mark changed nodes, their categories and the file with a dot."""
         changed = {(e.kind, e.index) for e in self.doc.elements if e.modified}
         cats = {('category', k) for k, _ in changed}
-        marked = changed | cats | ({('file',)} if changed else set())
+        marked = changed | cats | ({('file',)} if self.doc.modified else set())
         notes = {(e.kind, e.index): e.note for e in self.doc.elements}
         for key, it in self.nodes.items():
             text = it.data(0, KEY + 1) + (DOT if key in marked else '')
@@ -458,7 +476,7 @@ class MainWindow(QMainWindow):
         for i in range(1, self.tabs.count()):
             key = self._key_at(i)
             self.tabs.setTabText(i, self.tab_title(key) + (DOT if key in changed else ''))
-        self.setWindowModified(bool(changed))
+        self.setWindowModified(self.doc.modified)
         self.setWindowTitle(f'{self.doc.path.name}[*] – {tr(APP_NAME)}')
 
     def _tree_menu(self, pos):
@@ -992,7 +1010,7 @@ class MainWindow(QMainWindow):
             return
         image = next((img for _, _, img in self.pictures(good)), None) if len(good) == 1 else None
         try:
-            QApplication.clipboard().setMimeData(clip.mime(good, image=image))
+            QApplication.clipboard().setMimeData(clip.mime(good, image=image, common=self.doc.common_help))
         except writer.WriteError as e:
             say(tr('Kopieren nicht möglich: {e}', e=e))
             return
@@ -1111,6 +1129,13 @@ class MainWindow(QMainWindow):
 
     def _show_note(self):
         self.notes.show_view(self.doc, self.tabs.currentWidget())
+        self.help.show_view(self.doc, self.tabs.currentWidget())
+
+    def help_current(self):
+        """Ctrl+F2: like commenting."""
+        self.help_dock.show()
+        self.help_dock.raise_()
+        self.help.start(self.tree.hasFocus())
 
     def comment_current(self):
         """Shift+F2: the selected object in a dialog or menu, otherwise the element."""
@@ -1314,6 +1339,7 @@ class MainWindow(QMainWindow):
         self.a_compare.setEnabled(self.doc is not None)
         self.a_rename.setEnabled(bool(el and not el.gone and el.state is not None))
         self.a_note.setEnabled(bool(el and not el.gone and el.state is not None))
+        self.a_help.setEnabled(self.a_note.isEnabled() and el.kind in ('dialog', 'menu', 'alert'))
         self.a_copy.setEnabled(bool(el and create.can_copy(el)))
         self.a_clip_copy.setEnabled(self.doc is not None)
         self.a_clip_paste.setEnabled(self.doc is not None)
@@ -1485,6 +1511,7 @@ class MainWindow(QMainWindow):
             return
         self.settings.setValue('geometry', self.saveGeometry())
         self.settings.setValue('windowState', self.saveState())
+        self.settings.setValue('dock/help', True)
         event.accept()
 
 

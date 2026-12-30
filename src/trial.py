@@ -10,12 +10,13 @@ for this purpose, so the resource itself never changes. TrialView passes the eve
 
 from __future__ import annotations
 
+import html
 import re
 from dataclasses import dataclass, replace
 
 from PyQt6.QtCore import QEvent, Qt, pyqtSignal
 from PyQt6.QtGui import QKeySequence, QShortcut
-from PyQt6.QtWidgets import QToolButton, QWidget
+from PyQt6.QtWidgets import QToolButton, QToolTip, QWidget
 
 import alerts
 import dialogs
@@ -141,6 +142,10 @@ class Trial:
     def shortcut(self, char: bytes) -> Result | None:
         """A letter or digit together with Alternate."""
 
+    def at(self, x: int, y: int) -> int | None:
+        """The number of the object at this place, for its help text."""
+        return None
+
     def has(self, special: str) -> bool:
         """Is there a button for the key 'undo' or 'help'?"""
         return False
@@ -262,6 +267,10 @@ class Form(Trial):
     def shortcut(self, char: bytes) -> Result | None:
         """Alternate and a character, as handled by MagiC and the libraries for extended objects."""
         return self._operate(lambda look: look.key == char)
+
+    def at(self, x, y):
+        ob = find(self.objs[0], x + self.x0, y + self.y0, self.threed)
+        return None if ob is None else self.number(ob)
 
     def has(self, special):
         return any(ob.look is not None and ob.look.special == special for ob in self.objs.values())
@@ -440,10 +449,12 @@ class TrialView(RenderedView):
     def __init__(self):
         super().__init__()
         self.trial: Trial | None = None
+        self.help = None                                       # number of an object -> text for its bubble
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
-    def start(self, trial: Trial | None, pal=(), zoom: int = 1):
-        self.trial, self.pal = trial, pal
+    def start(self, trial: Trial | None, pal=(), zoom: int = 1, help=None):
+        self.trial, self.pal, self.help = trial, pal, help
+        QToolTip.hideText()
         if trial is not None:
             self.zoom = zoom
             self.show_state()
@@ -469,6 +480,11 @@ class TrialView(RenderedView):
     def mousePressEvent(self, event):
         if self.trial is not None and event.button() == Qt.MouseButton.LeftButton:
             self._mouse(self.trial.press, event)
+        elif self.trial is not None and event.button() == Qt.MouseButton.RightButton and self.help is not None:
+            p = event.position()                               # as BubbleGEM does it
+            n = self.trial.at(int(p.x() // self.zoom), int(p.y() // (self.zoom * self.aspect)))
+            text = self.help(n) if n is not None else ''
+            QToolTip.showText(event.globalPosition().toPoint(), f'<p>{html.escape(text).replace(chr(124), "<br>")}</p>' if text else '', self, msecShowTime=60000)
 
     def mouseReleaseEvent(self, event):
         if self.trial is not None and event.button() == Qt.MouseButton.LeftButton:

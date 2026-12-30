@@ -863,9 +863,14 @@ class ObjectEditor(QWidget):
         """From the state of the element; every change to it, such as undo, starts the test again."""
         mode, pal, threed = self.screen()
         menu = self.element.kind == 'menu' and dialogs.menu_parts(self.element.tree) is not None
-        self.test_view.start((trial.MenuBar if menu else trial.dialog)(self.element.tree, mode, threed), pal, self.zoom_box.currentData())
+        self.test_view.start((trial.MenuBar if menu else trial.dialog)(self.element.tree, mode, threed), pal, self.zoom_box.currentData(), None if menu else self._bubble)
         self.test_result.setText(tr('Die Maus über die Titel bewegen und einen Eintrag anklicken. Das Menü selbst ändert sich nicht.') if menu else
                                  tr('Klicken und tippen wie auf dem Atari. Der Dialog selbst ändert sich dabei nicht.'))
+
+    def _bubble(self, n: int) -> str:
+        """The help text of an object, otherwise that of the dialog."""
+        o = self.state.get(n)
+        return self.doc.help_text(o.help if o else '') or self.doc.help_text(self.element.help[0])
 
     def _happened(self, r: trial.Result):
         objs = self.objects()
@@ -1417,7 +1422,7 @@ class ObjectEditor(QWidget):
         if parents and not menus:                              # from several boxes: as they lie on the screen
             places = [(encode(x, font.width), encode(y, font.height)) for x, y in map(self._origin, objs)]
         try:
-            mime = clip.mime([], objects=clip.bundle(state, objs, places, (box.w, box.h)))
+            mime = clip.mime([], objects=clip.bundle(state, objs, places, (box.w, box.h)), common=self.doc.common_help)
         except writer.WriteError as e:
             self.status.emit(tr('Kopieren nicht möglich: {e}', e=e))
             return False
