@@ -397,7 +397,7 @@ des Editors. Nötig sind ein QEMU mit den Atari-Maschinen (`atari-st`, `atari-tt
 python3 tests/real_aes.py --rom TOS206DE.IMG --pictures unterschiede DATEI.RSC
 ```
 
-Die Maschine richtet sich nach dem ROM, QEMU läuft ohne Fenster und Ton. Mit einem ROM von TOS 4 startet stattdessen ein Falcon in Hatari. `run.py` startet diesen Vergleich nicht.
+Die Maschine richtet sich nach dem ROM, QEMU läuft ohne Fenster und Ton. Mit einem ROM von TOS 4 startet stattdessen ein Falcon in Hatari, mit 16 oder (`--colors 256`) 256 Farben. `run.py` startet diesen Vergleich nicht.
 
 ## Aufbau
 

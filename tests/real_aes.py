@@ -10,7 +10,7 @@ Has a real AES draw the dialogs and menus of a resource and compares every pixel
 Needs a QEMU with the Atari machines (qemu-system-m68k -M help lists atari-st), the mtools and a ROM of TOS 1.04 or later
 or of EmuTOS. It is not among the tests that run.py starts. The machine is chosen by the ROM: Atari ST, STE and Mega STE
 with a monochrome monitor, TT in 640 × 480 with 16 colors. QEMU runs without window and sound. For TOS 4, Hatari
-takes the place of QEMU and mtools, as a Falcon in 640 × 480 with 16 colors. TOS 4.00 hangs if a dialog has a G_CICON.
+takes the place of QEMU and mtools, as a Falcon in 640 × 480 with 16 or 256 colors. TOS 4.00 hangs if a dialog has a G_CICON.
 
 Alerts are shown with form_alert(). The icons of Atari's TOS look different from ours and are not compared.
 
@@ -85,13 +85,13 @@ def machine_for(rom: bytes) -> Machine:
     return Machine('atari-ste' if version >= 0x106 else 'atari-st', None, 'st-high', 720, False, threed='')
 
 
-FALCON_MODE = 0x1A                     # VGA, 80 columns, 16 colors: 640 × 480
+FALCON_MODES = {'vga16': 0x1A, 'vga256': 0x1B}                 # VGA, 80 columns: 640 × 480
 
 
-def nvram() -> bytes:
+def nvram(mode: int) -> bytes:
     """The battery-backed memory of the Falcon with the resolution to start in."""
     b = bytearray(50)
-    b[8:10], b[14:17] = b'\x11\x2f', bytes((FALCON_MODE >> 8, FALCON_MODE & 0xFF, 0x87))
+    b[8:10], b[14:17] = b'\x11\x2f', bytes((mode >> 8, mode & 0xFF, 0x87))
     b[49] = sum(b[:48]) & 0xFF
     b[48] = ~b[49] & 0xFF
     return bytes(b)
@@ -106,7 +106,7 @@ def desktop_info(m: Machine) -> dict[str, str]:
     windows = ['#W 00 00 02 0B 26 09 00 @'] * 3
     drives = ['#M 00 00 00 FF A FLOPPY DISK@ @ ', '#T 00 03 02 FF   TRASH@ @ ']
     return {'DESKTOP.INF': '\r\n'.join([*head, start, '#E 18 11 ', *windows, *drives, '#F FF 04   @ *.*@ ', '#D FF 01   @ *.*@ ', '#G 03 FF   *.PRG@ @ ', '']) + '\x1a',
-            'NEWDESK.INF': '\r\n'.join([*head, start, f'#E 18 03 00 06 {FALCON_MODE >> 8:02X} {FALCON_MODE & 0xFF:02X} 00 00 00 00 ' if m.name == 'falcon' else
+            'NEWDESK.INF': '\r\n'.join([*head, start, f'#E 18 03 00 06 00 {FALCON_MODES[m.mode]:02X} 00 00 00 00 ' if m.name == 'falcon' else
                                         f'#E 18 {"04" if m.mode == "vga16" else "01"} 00 06 ', *windows, *drives,
                                         '#N FF 04 000 @ *.*@ @ ', '#D FF 01 000 @ *.*@ @ ', '#G 03 FF 000 *.PRG@ @ @ ', ''])}
 
@@ -336,7 +336,7 @@ def run_falcon(hatari: str, rom: Path, m: Machine, resource: bytes, shots: list[
         disk, home = Path(folder) / 'disk', Path(folder) / 'home'
         disk.mkdir()
         (home / 'hatari').mkdir(parents=True)
-        (home / 'hatari' / 'hatari.nvram').write_bytes(nvram())
+        (home / 'hatari' / 'hatari.nvram').write_bytes(nvram(FALCON_MODES[m.mode]))
         for name, data in {'REAL.PRG': program(shots, m.size, texts), 'REAL.RSC': resource, 'NEWDESK.INF': desktop_info(m)['NEWDESK.INF'].encode('latin-1')}.items():
             (disk / name).write_bytes(data)
         q = subprocess.Popen([hatari, '--sound', 'off', '--confirm-quit', 'off', '--machine', 'falcon', '--dsp', 'none', '--monitor', 'vga', '--memsize', '4',
@@ -468,6 +468,7 @@ def main() -> int:
     a.add_argument('--qemu', default='qemu-system-m68k')
     a.add_argument('--hatari', default='hatari', help='für TOS 4')
     a.add_argument('--cpu', help='anderer Prozessor, etwa m68060')
+    a.add_argument('--colors', type=int, choices=(16, 256), default=16, help='Farben auf dem Falcon')
     a.add_argument('--alerts', action='store_true', help='nur die Alerts')
     a.add_argument('--first', type=int, default=0, help='so viele Bilder überspringen')
     a.add_argument('--limit', type=int, default=40, help='höchstens so viele Bilder')
@@ -475,6 +476,10 @@ def main() -> int:
     o = a.parse_args()
     m = machine_for(o.rom.read_bytes())
     falcon = m.name == 'falcon'
+    if o.colors == 256:
+        if not falcon:
+            sys.exit('256 Farben gibt es hier nur mit TOS 4.')
+        m.mode = 'vga256'
     for tool in (o.hatari,) if falcon else (o.qemu, 'mformat', 'mcopy', 'mtype'):
         if shutil.which(tool) is None:
             sys.exit(f'{tool} fehlt.')
