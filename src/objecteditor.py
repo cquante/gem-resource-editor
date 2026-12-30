@@ -14,7 +14,7 @@ from dataclasses import replace
 
 from PyQt6.QtCore import QItemSelectionModel, QModelIndex, QPoint, QRect, Qt, pyqtSignal
 from PyQt6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPen
-from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
+from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
                              QMenu, QPushButton, QScrollArea, QSpinBox, QSplitter, QStackedWidget, QToolButton, QTreeWidget,
                              QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetAction)
 
@@ -29,7 +29,7 @@ import templates
 import theme
 import trial
 import writer
-from document import Document, TedState, TreeElement
+from document import Document, TedState, TextElement, TreeElement
 from i18n import N_, tr
 from objtree import (Menu, ObjState, Source, TreeState, align_keys, delete, extract, in_order, insert, is_menu, move, shape)
 from texteditors import CharMap, GemLineEdit
@@ -40,13 +40,15 @@ ZOOMS = (1, 2, 3, 4, 6)
 STEPS = (('char', N_('Einrasten: Zeichen')), ('half', N_('Einrasten: halbe Zeichen')), ('pixel', N_('Einrasten: Pixel')))
 TYPE_GROUPS = ((20, 25, 27), (26, 28, 32), (21, 22, 29, 30))       # types sharing the meaning of ob_spec
 EDIT_TYPES = (29, 30)                  # G_FTEXT, G_FBOXTEXT
+MAX_FIELD = 80                         # characters of a template the AES has room for (MAX_LEN in EmuTOS, with NUL)
 FIXED_FLAGS = (rsc.INDIRECT, objdraw.LASTOB)                       # follow from the structure of the file
 FL3D = ((0, N_('ohne')), (0x0200, 'FL3DIND'), (0x0400, 'FL3DBAK'), (0x0600, 'FL3DACT'))
 
 CONTAINERS = (20, 25, 27)              # G_BOX, G_IBOX, G_BOXCHAR: new objects go inside, otherwise beside
 NEW_TYPES = ((28, N_('Text (G_STRING)')), (26, N_('Knopf (G_BUTTON)')), (29, N_('Eingabefeld (G_FTEXT)')),
              (21, N_('Formatierter Text (G_TEXT)')), (22, N_('Text im Kasten (G_BOXTEXT)')), None,
-             (20, N_('Kasten (G_BOX)')), (25, N_('Unsichtbarer Kasten (G_IBOX)')), (27, N_('Kasten mit Zeichen (G_BOXCHAR)')))
+             (20, N_('Kasten (G_BOX)')), (25, N_('Unsichtbarer Kasten (G_IBOX)')), (27, N_('Kasten mit Zeichen (G_BOXCHAR)')),
+             (24, N_('Vom Programm gezeichnet (G_USERDEF)')))
 IMAGE_OBJECTS = (('image', 23, N_('Bild (G_IMAGE)')), ('icon', 31, N_('Icon (G_ICON)')), ('cicon', 33, N_('Farb-Icon (G_CICON)')))
 
 ALIGN = (('left', 'align-horizontal-left', N_('Linke Kanten')), ('center', 'align-horizontal-center', N_('Waagerecht mittig')),
@@ -77,7 +79,8 @@ def new_object(kind: int, doc: Document) -> ObjState:
         22: lambda: dict(ref=ted(text), w=len(text) + 2),
         20: lambda: dict(spec=0x00011100, w=12, h=4),
         25: lambda: dict(spec=0x00001100, w=12, h=4),
-        27: lambda: dict(spec=ord('X') << 24 | 0x00FF1100, w=2)          # with the line inside there is no room for the character,
+        27: lambda: dict(spec=ord('X') << 24 | 0x00FF1100, w=2),         # with the line inside there is no room for the character
+        24: lambda: dict(user=(0, 0), w=12, h=4),
     }[kind]()
     return replace(o, **changes)
 
@@ -201,6 +204,11 @@ def check_tree(state: TreeState, tree: rsc.Tree, kind: str, mode) -> list[str]:
     wrong = [o.obj for o in state.objects if o.flags & objdraw.EDITABLE and o.type not in EDIT_TYPES]
     if wrong:
         out.append(tr('EDITABLE setzt G_FTEXT oder G_FBOXTEXT voraus: Objekt {list}', list=listing(wrong)))
+    long = [o.obj for o in state.objects if o.type in EDIT_TYPES and isinstance(o.ref, TextElement) and o.ref.state is not None
+            and max(len(o.ref.state.template), len(o.ref.state.text)) > MAX_FIELD]
+    if long:
+        out.append(tr('Eingabefeld mit mehr als {n} Zeichen; bei einfachen AES wie EmuTOS reicht der Speicher dafür nicht: Objekt {list}',
+                      n=MAX_FIELD, list=listing(long)))
     default = [o.obj for o in state.objects if o.flags & objdraw.DEFAULT]
     if len(default) > 1:
         out.append(tr('Mehrere Objekte mit DEFAULT, die Eingabetaste löst nur eines aus: Objekt {list}',
@@ -645,6 +653,16 @@ class ObjectEditor(QWidget):
         row.addWidget(self._char_button(self.text))
         self.text_label = QLabel(tr('Text'))
         form.addRow(self.text_label, self.text_row)
+        self.user_fields: list[tuple[QLabel, QLineEdit]] = []
+        for i, (field, hint) in enumerate(zip(objinfo.USERBLK, (
+                N_('Adresse der Zeichenfunktion; in der Datei meist 0, weil erst das Programm sie einträgt'),
+                N_('Zahl, die die Zeichenfunktion vom AES bekommt')))):
+            label, edit = QLabel(field), QLineEdit()
+            edit.setToolTip(tr(hint) + '\n' + tr('Eingabe dezimal oder hexadezimal mit 0x oder $'))
+            edit.textEdited.connect(lambda text, i=i: self._set_user(i, text))
+            edit.editingFinished.connect(self._check_user)
+            form.addRow(label, edit)
+            self.user_fields.append((label, edit))
         self.open_button = QPushButton()
         self.open_button.clicked.connect(lambda: self.activate(self.current))
         lay.addWidget(self.open_button)
@@ -699,7 +717,7 @@ class ObjectEditor(QWidget):
         form.addRow('', self.opaque)
         lay.addWidget(self.spec_box)
 
-        self.flag_boxes = self._bit_group(lay, tr('Flags'), objinfo.FLAG_NAMES, 'flags')
+        self.flag_boxes = self._bit_group(lay, tr('Flags'), objinfo.FLAG_NAMES, 'flags', objinfo.MORE_FLAGS)
         row = QHBoxLayout()
         row.addWidget(QLabel(tr('3D-Art')))
         self.threed = QComboBox()
@@ -709,11 +727,12 @@ class ObjectEditor(QWidget):
         self.threed.activated.connect(lambda _: self._set_bits('flags', 0x0600, self.threed.currentData()))
         row.addWidget(self.threed, 1)
         lay.addLayout(row)
-        self.state_boxes = self._bit_group(lay, tr('Status'), objinfo.STATE_NAMES, 'state')
+        self.state_boxes = self._bit_group(lay, tr('Status'), objinfo.STATE_NAMES, 'state', objinfo.MORE_STATES)
         lay.addStretch(1)
         return w
 
-    def _bit_group(self, lay, title: str, names, field: str) -> dict[int, QCheckBox]:
+    def _bit_group(self, lay, title: str, names, field: str, more) -> dict[int, QCheckBox]:
+        """more: bits without a name, four in a row with their number."""
         box, out = QGroupBox(title), {}
         grid = QGridLayout(box)
         for bit, name in names:
@@ -723,6 +742,15 @@ class ObjectEditor(QWidget):
             c.changed.connect(lambda on, b=bit: self._set_bits(field, b, b if on else 0))
             grid.addWidget(c, len(out) // 2, len(out) % 2)
             out[bit] = c
+        rest = QGridLayout()
+        rest.addWidget(QLabel(tr('Bit')), 0, 0)
+        for i, (bit, name) in enumerate(more):
+            c = BitBox(name)
+            c.setToolTip(tr('Bit {n} ({hex}); die Bedeutung bestimmt das Programm oder seine Bibliothek', n=name, hex=f'0x{bit:04X}'))
+            c.changed.connect(lambda on, b=bit: self._set_bits(field, b, b if on else 0))
+            rest.addWidget(c, i // 4, 1 + i % 4)
+            out[bit] = c
+        grid.addLayout(rest, grid.rowCount(), 0, 1, 2)
         lay.addWidget(box)
         return out
 
@@ -951,7 +979,7 @@ class ObjectEditor(QWidget):
         self.panel_title.setText(f'<b>{tr("{n} Objekte gewählt", n=len(chosen))}</b><br>'
                                  + tr('Änderungen gelten für alle; Farben und 3D-Art zeigt Objekt {n}.', n=self.current))
         for w in (self.name, self.type_box, self.form_box, self.shortcut, self.ext_type, self.text_row, self.open_button, self.char_row,
-                  *(s for pair in self.coords.values() for s in pair)):
+                  *(s for pair in self.coords.values() for s in pair), *(e for _, e in self.user_fields)):
             w.setEnabled(False)
         for boxes, field in ((self.flag_boxes, 'flags'), (self.state_boxes, 'state')):
             for bit, c in boxes.items():
@@ -964,7 +992,7 @@ class ObjectEditor(QWidget):
     def _panel_widgets(self) -> list[QWidget]:
         return [self.name, self.type_box, self.form_box, self.shortcut, self.ext_type, self.text_row, self.open_button, self.spec_box, self.threed,
                 self.char_row, *(s for pair in self.coords.values() for s in pair), *self.flag_boxes.values(),
-                *self.state_boxes.values()]
+                *self.state_boxes.values(), *(e for _, e in self.user_fields)]
 
     def _fill_panel(self, o: rsc.Object, s: ObjState):
         self.panel_title.setText(f'<b>{tr("Objekt {n}", n=s.obj)}</b>' + (f' · {s.name}' if s.name else ''))
@@ -980,6 +1008,11 @@ class ObjectEditor(QWidget):
             w.setVisible(s.text is not None)
         if s.text is not None:
             self.text.show_text(rsc.to_edit(s.text))
+        for i, (label, edit) in enumerate(self.user_fields):
+            label.setVisible(s.type == rsc.G_USERDEF)
+            edit.setVisible(s.type == rsc.G_USERDEF)
+            if objinfo.to_number(edit.text()) != (s.user or (0, 0))[i]:                      # leave alone what is being typed
+                edit.setText(objinfo.number((s.user or (0, 0))[i]))
         image = o.item is not None and o.item.kind != 'error'
         self.open_button.setVisible(image or o.ted is not None)
         self.open_button.setText(tr('Bild bearbeiten') if image else tr('Text und TEDINFO bearbeiten'))
@@ -1071,6 +1104,23 @@ class ObjectEditor(QWidget):
         raw = self._raw(text)
         if raw is not None:
             self.change('text', text=raw)
+
+    def _set_user(self, i: int, text: str):
+        s, v = self.state.get(self.current) if self.current is not None else None, objinfo.to_number(text)
+        if s is not None and v is not None:
+            user = list(s.user or (0, 0))
+            user[i] = v
+            self.change(f'user{i}', user=tuple(user))
+
+    def _check_user(self):
+        """Leaving the field: show what is stored, also instead of something that is no number."""
+        s = self.state.get(self.current) if self.current is not None else None
+        if s is None:
+            return
+        for (_, edit), v in zip(self.user_fields, s.user or (0, 0)):
+            if edit.isVisible() and objinfo.to_number(edit.text()) is None:
+                self.status.emit(tr('„{text}“ ist keine Zahl mit höchstens 32 Bit', text=edit.text()))
+            edit.setText(objinfo.number(v))
 
     def _set_char(self, text: str):
         raw = self._raw(text)

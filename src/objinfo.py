@@ -25,6 +25,9 @@ STATE_NAMES = (
 
 FONT_NAMES = {0: 'GDOS proportional', 1: 'GDOS monospaced', 2: 'GDOS Bitmap', 3: 'IBM', 5: 'SMALL'}
 JUST_NAMES = {0: N_('links'), 1: N_('rechts'), 2: N_('zentriert')}
+MORE_FLAGS = tuple((1 << n, str(n)) for n in range(12, 16))           # without a common name, used by programs and libraries
+MORE_STATES = tuple((1 << n, str(n)) for n in range(8, 16))
+USERBLK = ('ub_code', 'ub_parm')
 BOX_TYPES = (20, 25, 27)             # G_BOX, G_IBOX, G_BOXCHAR
 
 
@@ -52,6 +55,22 @@ def state_names(state: int) -> str:
     if state & 0xFF00:
         names.append(f'0x{state & 0xFF00:04X}')
     return ' '.join(names)
+
+
+def number(v: int) -> str:
+    """A longword to be read and edited: small ones decimal, also below zero, the others hexadecimal."""
+    signed = v - (1 << 32) if v >> 31 else v
+    return str(signed) if -0x8000 <= signed <= 0xFFFF else f'0x{v:08X}'
+
+
+def to_number(text: str) -> int | None:
+    """The longword for an input such as 12, -1, 0x1F or $1F; None if it is none."""
+    text = text.strip()
+    try:
+        v = int(text[1:], 16) if text[:1] == '$' else int(text, 16) if text[:2].lower() == '0x' else int(text)
+    except ValueError:
+        return None
+    return v & 0xFFFFFFFF if -(1 << 31) <= v < 1 << 32 else None
 
 
 def split_coord(v: int) -> tuple[int, int]:
@@ -137,6 +156,8 @@ def details(obj: Object) -> str:
             parts.append(tr('Schablone „{text}“', text=visible(t.template)))
             parts.append(tr('gültig „{text}“', text=visible(t.valid)))
         return ', '.join(parts)
+    if obj.user is not None:
+        return ', '.join(f'{field} {number(v)}' for field, v in zip(USERBLK, obj.user))
     if obj.text is not None:
         return tr('{n} Zeichen', n=len(obj.text))
     item = obj.item

@@ -43,6 +43,7 @@ class ObjState:
     ref: object = None                 # element shown: TEDINFO or image
     name: str = ''                     # from the name file
     note: str = ''                     # comment, from the RSO file
+    user: tuple[int, int] | None = None                    # G_USERDEF: ub_code and ub_parm
     raw: int = field(default=0, compare=False)      # ob_spec as stored, for types without the fields above
     broken: tuple = field(default=(None, None), compare=False)          # read error, unreadable image
     src: Source = field(default_factory=Source, compare=False)
@@ -127,12 +128,18 @@ def move(state: TreeState, obj: int, parent: int, pos: int) -> TreeState:
     return out.with_obj(parent, children=tuple(siblings))
 
 
+def own_user(o: ObjState) -> tuple[int, int] | None:
+    """The USERBLK of a copy: always one, because a number in its place would mean something else in another file."""
+    return o.user or (0, 0) if o.type == rsc.G_USERDEF else None
+
+
 def extract(state: TreeState, obj: int, names: bool = False) -> list[ObjState]:
     """Copy of a subtree as new objects, usually without names, to be inserted elsewhere."""
     order = state.subtree(obj)
     new = {old: i for i, old in enumerate(order)}
     return [replace(state.get(n), obj=new[n], children=tuple(new[c] for c in state.get(n).children),
-                    name=state.get(n).name if names else '', note=state.get(n).note if names else '', flags=state.get(n).flags & ~(rsc.INDIRECT | LASTOB), src=Source()) for n in order]
+                    name=state.get(n).name if names else '', note=state.get(n).note if names else '', flags=state.get(n).flags & ~(rsc.INDIRECT | LASTOB),
+                    user=own_user(state.get(n)), src=Source()) for n in order]
 
 
 # --------------------------------------------------------------------------- Menus

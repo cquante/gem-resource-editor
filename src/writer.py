@@ -20,7 +20,7 @@ import filemap
 import rsc
 from i18n import tr
 from pixels import pack, stride_of
-from rsc import (HEADER_FIELDS, INDIRECT, SIZEOF_BITBLK, SIZEOF_CICON, SIZEOF_ICONBLK, SIZEOF_OBJECT,
+from rsc import (HEADER_FIELDS, INDIRECT, SIZEOF_BITBLK, SIZEOF_CICON, SIZEOF_ICONBLK, SIZEOF_OBJECT, SIZEOF_USERBLK,
                  SIZEOF_TEDINFO, Reader, RscError)
 
 NIL = 0xFFFFFFFF
@@ -169,10 +169,12 @@ class Patcher:
             if o.ted is not None:
                 for k in (0, 4, 8):
                     text(o.ted.offset + k)
+            if o.user is not None:
+                used.append((self.spec_at(o), o.spec, o.spec + SIZEOF_USERBLK))
         if any(loc != ptr and a < end and start < b for loc, a, b in used):
             return True
         # overlap with structures (broken or nested files)
-        fm = filemap.build(self.res, bytes(self.data))
+        fm = filemap.build(self.res, bytes(self.data), userblks=False)
         return any(g.start < end and start < g.end and g.cat not in ('image', 'string', 'pad', 'unused')
                    for g in fm.regions)
 
@@ -395,6 +397,24 @@ class Patcher:
             if start and start not in [t[0] for t in texts[:i]]:
                 self.drop_text(start_now, room)
 
+    def put_user(self, s, o: rsc.Object) -> None:
+        """The USERBLK of a G_USERDEF; one that something else uses as well gets a copy."""
+        self.poke(o.offset + 6, self.pack('H', s.ext_type << 8 | s.type))                    # now ob_spec counts as a reference
+        self.parse()
+        if s.user is None:                                     # undone: there was only a number before
+            self.poke(self.spec_at(o), self.pack('I', s.raw))
+        elif o.user is not None and not self.shared(self.spec_at(o), o.spec, o.spec + SIZEOF_USERBLK):
+            self.poke(o.spec, self.pack('2I', *s.user))
+        else:
+            self.where['user'] = self.spec_at(o)
+            at = self.add_data(self.pack('2I', *s.user))
+            self.poke(self.where.pop('user'), self.pack('I', at))
+        self.parse()
+
+    def drop_user(self, start: int) -> None:
+        if start and not self.shared(-1, start, start + SIZEOF_USERBLK):
+            self.splice(start, SIZEOF_USERBLK, b'')
+
     def write_tree(self, index: int, state) -> None:
         def objects() -> dict[int, rsc.Object]:
             return {o.obj: o for o in self.res.trees[index].objects if o.tree == index}
@@ -408,6 +428,9 @@ class Patcher:
         for s in state.objects:
             if s.text is not None and s.text != own[s.obj].text:
                 self.put_text(self.spec_at(own[s.obj]), s.text)
+                own = objects()
+            if s.type == rsc.G_USERDEF and s.user != own[s.obj].user:
+                self.put_user(s, own[s.obj])
                 own = objects()
         for s in state.objects:
             o = own[s.obj]
@@ -432,12 +455,14 @@ class Patcher:
         root = lambda: self.r.l(self.h['trindex'] + 4 * index)
         old, new = len(own), len(state.objects)
         kept = {s.src.obj for s in state.objects}
-        gone = [o.obj for o in own.values() if o.obj not in kept and o.text is not None and not o.flags & INDIRECT]
+        gone = [o.obj for o in own.values() if o.obj not in kept and (o.text is not None or o.user is not None) and not o.flags & INDIRECT]
         for n in gone:
             self.where['gone', n] = own[n].spec
         for s in state.objects:                                # texts first, so that no object ever points nowhere
             if s.src.obj is None and s.text is not None:
                 self.where['new', s.obj] = self.add_data(s.text + b'\0')
+            elif s.src.obj is None and s.user is not None:
+                self.where['new', s.obj] = self.add_data(self.pack('2I', *s.user))
         if new > old:
             self.splice(root() + old * SIZEOF_OBJECT, 0, bytes((new - old) * SIZEOF_OBJECT),
                         ('nobs', self.h['nobs'] + new - old))
@@ -455,7 +480,7 @@ class Patcher:
                 rec[0:2] = self.pack('H', after.get(s.obj, 0xFFFF))
             rec[6:12] = self.pack('3H', s.ext_type << 8 | s.type, s.flags, s.state)
             if s.src.obj is None:
-                spec = (s.spec if s.spec is not None else self.where['new', s.obj] if s.text is not None
+                spec = (s.spec if s.spec is not None else self.where['new', s.obj] if s.text is not None or s.user is not None
                         else s.raw if s.ref is None else self.numbers[id(s.ref)] if s.type == rsc.G_CICON else self.where[id(s.ref)])
                 rec[12:16] = self.pack('I', spec)
             records.append(bytes(rec))
@@ -464,7 +489,9 @@ class Patcher:
         if new < old:
             self.cut_objects(base + new * SIZEOF_OBJECT, old - new)
         for n in gone:
-            self.drop_text(self.where.pop(('gone', n)))
+            start = self.where.pop(('gone', n))
+            if own[n].spec not in {own[m].spec for m in gone[:gone.index(n)]}:               # two objects may have shared it
+                self.drop_text(start) if own[n].text is not None else self.drop_user(start)
         self.where = {k: v for k, v in self.where.items() if not (isinstance(k, tuple) and k[0] == 'new')}
 
     # ------------------------------------------------------------------ Whole elements
@@ -588,6 +615,9 @@ class Patcher:
     def drop_tree(self, index: int) -> None:
         tree = self.res.trees[index]
         texts = [o.spec for o in tree.objects if o.text is not None and not o.flags & INDIRECT]
+        users = {o.spec for o in tree.objects if o.user is not None and not o.flags & INDIRECT}
+        for start in users:
+            self.where['user', start] = start
         self.where['root'] = tree.root.offset
         for i, start in enumerate(texts):
             self.where['text', i] = start
@@ -597,6 +627,8 @@ class Patcher:
             now = self.where.pop(('text', i))
             if start not in texts[:i]:
                 self.drop_text(now)
+        for start in users:
+            self.drop_user(self.where.pop(('user', start)))
 
     def finish(self) -> bytes:
         return bytes(self.data)

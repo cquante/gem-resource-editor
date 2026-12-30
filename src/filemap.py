@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 
 from i18n import N_, quote, tr
 from rsc import (HEADER_FIELDS, INDIRECT, SIZEOF_BITBLK, SIZEOF_ICONBLK, SIZEOF_OBJECT,
-                 SIZEOF_TEDINFO, STRING_TYPES, TEXT_TYPES, Reader, Resource, RscError, atari_chr)
+                 SIZEOF_TEDINFO, SIZEOF_USERBLK, STRING_TYPES, TEXT_TYPES, Reader, Resource, RscError, atari_chr)
 
 # categories in the order of the legend, with the color for the bar
 CATEGORIES = {
@@ -136,7 +136,8 @@ def _cstr_end(r: Reader, o: int, limit: int = 4096) -> int:
     return end + 1
 
 
-def build(res: Resource, data: bytes) -> FileMap:
+def build(res: Resource, data: bytes, userblks: bool = True) -> FileMap:
+    """userblks: with the structures of G_USERDEF; the writer looks at those by itself."""
     r = Reader(data, res.endian.startswith('Little'))
     h = res.header
     size = len(data)
@@ -180,6 +181,8 @@ def build(res: Resource, data: bytes) -> FileMap:
             claim_str(obj.spec, 'string', tr('String von Objekt {n}', n=obj.index))
         elif obj.type in TEXT_TYPES and obj.ted is not None:
             teds.add(obj.ted.offset)
+        elif obj.user is not None and userblks:
+            claim(obj.spec, obj.spec + SIZEOF_USERBLK, 'struct', tr('USERBLK von Objekt {n}', n=obj.index))
 
     # TEDINFOs: text (buffer te_txtlen), template (te_tmplen), validation
     for o in sorted(teds):

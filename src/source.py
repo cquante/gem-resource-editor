@@ -38,13 +38,13 @@ class Ref(NamedTuple):
 class Record:
     """A structure of the AES, or raw data."""
     label: str
-    kind: str                          # 'text' | 'words' | 'TEDINFO' | 'ICONBLK' | 'BITBLK' | 'OBJECT' | 'table'
+    kind: str                          # 'text' | 'words' | 'USERBLK' | 'TEDINFO' | 'ICONBLK' | 'BITBLK' | 'OBJECT' | 'table'
     values: list                       # Ref, or numbers as stored; a single bytes for text and words
     note: str = ''
 
 
 # Size of the fields: l long or pointer, w word
-FIELDS = {'TEDINFO': 'lllwwwwwwww', 'ICONBLK': 'lllwwwwwwwwwww', 'BITBLK': 'lwwwww', 'OBJECT': 'wwwwwwlwwww'}
+FIELDS = {'USERBLK': 'll', 'TEDINFO': 'lllwwwwwwww', 'ICONBLK': 'lllwwwwwwwwwww', 'BITBLK': 'lwwwww', 'OBJECT': 'wwwwwwlwwww'}
 
 
 @dataclass
@@ -109,7 +109,10 @@ def collect(doc: Document) -> Program:
             if o.type == objdraw.G_CICON:
                 mono.append(o.ref.title)
             return objdraw.G_ICON if o.type == objdraw.G_CICON else o.type, image(o.ref, o.type != objdraw.G_IMAGE)
-        (users if o.type == objdraw.G_USERDEF else missing).append(f'T{tree}.O{o.obj}')
+        if o.type == objdraw.G_USERDEF:
+            users.append(f'T{tree}.O{o.obj}')
+            return o.type, add('USERBLK', 'user', list(o.user or (0, 0)))
+        missing.append(f'T{tree}.O{o.obj}')
         return o.type, 0
 
     trees = []
@@ -161,7 +164,7 @@ def collect(doc: Document) -> Program:
         out.problems.append(tr('Farb-Icons gibt es im Quelltext nur einfarbig, weil erst rsrc_load() sie für den Bildschirm umwandelt: {list}',
                                list=listing(list(dict.fromkeys(mono)))))
     if users:
-        out.problems.append(tr('Die Adresse des USERBLK muss das Programm eintragen: {list}', list=listing(users)))
+        out.problems.append(tr('Die Zeichenfunktion muss das Programm in den USERBLK eintragen (ub_code): {list}', list=listing(users)))
     if missing:
         out.problems.append(tr('Nicht lesbar und deshalb ohne Inhalt: {list}', list=listing(missing)))
     return out
@@ -207,6 +210,10 @@ def _c(p: Program, name: str, title: str) -> list[str]:
         out.append(f'static char {call(r.label)}[{len(raw)}] = ' + '\n    '.join(map(_c_string, parts)) + ';')
     for r in p.of('words'):
         out += ['', f'static unsigned short {call(r.label)}[] = {{', *_rows([f'0x{v:04X}' for v in _words(r.values[0])], 8, '    '), '};']
+    out += [''] if p.of('USERBLK') else []
+    for r in p.of('USERBLK'):                                  # ub_code is a function, for which a number needs a cast
+        code, parm = (v & 0xFFFFFFFF for v in r.values)
+        out.append(f'static USERBLK {call(r.label)} = {{ {f"(void *)0x{code:08X}L" if code else 0}, 0x{parm:08X}L }};')
     for kind in ('TEDINFO', 'ICONBLK', 'BITBLK'):
         out += [''] if p.of(kind) else []
         for r in p.of(kind):
@@ -220,7 +227,7 @@ def _c(p: Program, name: str, title: str) -> list[str]:
             if r.label:
                 starts[r.label] = i
             v = r.values
-            data = (('(long)&' if v[6].label[0] in 'ti' else '(long)') + call(v[6].label)) if isinstance(v[6], Ref) else f'0x{v[6] & 0xFFFFFFFF:08X}L'
+            data = (('(long)&' if v[6].label[0] in 'tiu' else '(long)') + call(v[6].label)) if isinstance(v[6], Ref) else f'0x{v[6] & 0xFFFFFFFF:08X}L'
             cells = [*map(str, v[:3]), *(f'0x{x & 0xFFFF:04X}' for x in v[3:6]), f'{{ {data} }}',
                      *(f'0x{x:04X}' if 255 < x < 0x8000 else str(_signed(x)) for x in v[7:])]
             out.append(f'    {{ {", ".join(cells)} }}' + (',' if i + 1 < len(objects) else '') + note(r.note))
@@ -267,7 +274,8 @@ def _asm(p: Program, name: str, title: str) -> list[str]:
                     f'\tdc.l\t{ref(v[6])}', f'\tdc.w\t{",".join(map(word, v[7:]))}']
         else:
             n = FIELDS[r.kind].count('l')
-            out += [f'\tdc.l\t{",".join(map(ref, r.values[:n]))}', f'\tdc.w\t{",".join(map(word, r.values[n:]))}']
+            out.append(f'\tdc.l\t{",".join(map(ref, r.values[:n]))}')
+            out += [f'\tdc.w\t{",".join(map(word, r.values[n:]))}'] if r.values[n:] else []
     if not count:
         out += ['', f'{name}_objects:']
     for table, values in (('trees', p.trees), ('strings', p.strings), ('images', p.images)):

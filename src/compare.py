@@ -161,7 +161,7 @@ class _Contents:
         return None if o.ref is None else o.ref.state if isinstance(o.ref, TextElement) else self.image(o.ref)
 
     def tree(self, s: TreeState | None) -> tuple:
-        return () if s is None else tuple((o.type, o.ext_type, o.flags & ~rsc.INDIRECT, o.state, o.x, o.y, o.w, o.h, o.spec, o.text,
+        return () if s is None else tuple((o.type, o.ext_type, o.flags & ~rsc.INDIRECT, o.state, o.x, o.y, o.w, o.h, o.spec, o.text, o.user or (0, 0),
                                            o.children, self.ref(o)) for o in s.objects)
 
     def element(self, el: Element):
@@ -235,6 +235,8 @@ def object_changes(a: ObjState, b: ObjState, same_image: bool, moved: bool = Fal
         note('look', tr('Zeichen'), a.spec >> 24 & 0xFF, b.spec >> 24 & 0xFF, lambda v: _show(bytes((v,))) if v else '–')
         note('look', tr('Rahmen'), a.spec >> 16 & 0xFF, b.spec >> 16 & 0xFF, lambda v: str(v - 256 if v > 127 else v))
         note('look', tr('Farben'), a.spec & 0xFFFF, b.spec & 0xFFFF, lambda v: f'0x{v:04X}')
+    for i, field in enumerate(objinfo.USERBLK):
+        note('look', field, *((o.user or (0, 0))[i] for o in (a, b)), objinfo.number)
     s, t = (o.ref.state if isinstance(o.ref, TextElement) else None for o in (a, b))
     if isinstance(s, TedState) and isinstance(t, TedState):
         note('text', tr('Text'), s.text, t.text, _show)
@@ -429,7 +431,7 @@ def _merged(doc: Document, pair: Pair, ignore: frozenset[str], taken: set[str], 
                     changes['state'] = new.state & 0xFF | mine.state & 0xFF00
             if 'look' in ignore and mine.type == new.type:
                 changes.update(ext_type=mine.ext_type, flags=changes['flags'] & rsc.INDIRECT | mine.flags & ~rsc.INDIRECT if 'flags' in changes else mine.flags & ~rsc.INDIRECT,
-                               state=mine.state, spec=mine.spec)
+                               state=mine.state, spec=mine.spec, user=mine.user)
         out.append(replace(new, **changes))
     return TreeState(tuple(out))
 

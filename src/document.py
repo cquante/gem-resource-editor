@@ -393,7 +393,7 @@ def read_tree(tree: rsc.Tree, refs: dict[int, object], names: rsc.DefNames | Non
         o.obj, *(getattr(o, k) for k in OBJ_FIELDS), spec=o.spec if o.type in objinfo.BOX_TYPES else None,
         text=o.text if o.error is None else None, children=tuple(c.obj for c in o.children if c.obj in numbers),
         ref=refs.get(o.index), name=names.objects.get((tree.index, o.obj), '') if names else '',
-        note=names.notes.get(('object', tree.index, o.obj), '') if names else '', raw=o.raw_spec, broken=broken(o), src=Source(o.obj)) for o in own))
+        note=names.notes.get(('object', tree.index, o.obj), '') if names else '', user=o.user, raw=o.raw_spec, broken=broken(o), src=Source(o.obj)) for o in own))
 
 
 def is_regular(tree: rsc.Tree, res: rsc.Resource) -> bool:
@@ -447,7 +447,7 @@ class TreeElement(Element):
                 o.spec = s.spec
                 if not o.flags & rsc.INDIRECT:
                     o.raw_spec = s.spec
-            o.text = s.text
+            o.text, o.user = s.text, s.user
             o.error, o.item = s.broken
             o.ted = None
             if isinstance(s.ref, TextElement):

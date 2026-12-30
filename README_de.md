@@ -165,7 +165,13 @@ BMP, SVG oder WebP. Mauszeiger sind nur in Dateien ohne Bitmaps möglich, weil s
 Ein Klick wählt ein Objekt, Ziehen verschiebt es, die Anfasser ändern die Größe. Die Pfeiltasten tun dasselbe (mit
 Umschalt: Größe), Esc wählt das Elternobjekt. Positionen rasten auf Zeichen, halben Zeichen oder Pixeln ein. Rechts
 stehen Typ, Text, Lage, Flags, Status, 3D-Art und das Aussehen von Kästen. Ein Doppelklick öffnet Bild oder TEDINFO
-eines Objekts. Hinweise melden Objekte, die nicht anklickbar sind, oder einen Dialog, der sich nicht verlassen lässt.
+eines Objekts. Hinweise melden Objekte, die nicht anklickbar sind, einen Dialog, der sich nicht verlassen lässt,
+oder Eingabefelder mit mehr als 80 Zeichen, für die ein einfaches AES keinen Platz hat.
+
+Die Bits 12–15 der Flags und 8–15 des Status haben keinen allgemeinen Namen; Programme und Bibliotheken benutzen sie für
+eigene Zwecke. Sie lassen sich einzeln über ihre Nummer setzen. Bei Objekten, die das Programm zeichnet (`G_USERDEF`),
+stehen rechts `ub_code` und `ub_parm` des USERBLK. `ub_code` ist meist 0, bis das Programm seine Zeichenfunktion einträgt,
+`ub_parm` ist eine Zahl, die diese Funktion bekommt.
 
 Strg oder Umschalt + Klick wählt mehrere Objekte, ebenso ein Rahmen, der auf dem Hintergrund des Dialogs aufgezogen
 wird; mit gedrückter Umschalttaste darf er auch in einem Kasten beginnen. Strg+A wählt alles im selben Kasten. Gewählte
@@ -251,7 +257,7 @@ ohne RSC-Datei daneben.
 
 `name_rsc_tree[n]`, `name_rsc_string[n]` und `name_rsc_image[n]` (in Pascal Funktionen) ersetzen `rsrc_gaddr`. Die Nummern
 liefern weiterhin die Konstanten. Farb-Icons erscheinen nur einfarbig, weil erst `rsrc_load` sie für den Bildschirm
-umwandelt, und die Adressen für `G_USERDEF` trägt das Programm ein. Auch diese Dateien erneuert der Editor beim Speichern.
+umwandelt, und die Zeichenfunktion für `G_USERDEF` trägt das Programm ein (`ub_code` im USERBLK). Auch diese Dateien erneuert der Editor beim Speichern.
 
 ### Kommentare
 

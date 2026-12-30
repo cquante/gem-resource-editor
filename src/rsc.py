@@ -22,7 +22,7 @@ from pathlib import Path
 
 from i18n import tr
 
-G_IMAGE, G_ICON, G_CICON = 23, 31, 33
+G_IMAGE, G_USERDEF, G_ICON, G_CICON = 23, 24, 31, 33
 INDIRECT = 0x0100
 
 OBJ_TYPES = {
@@ -40,6 +40,7 @@ HEADER_FIELDS = (
 )
 
 SIZEOF_OBJECT, SIZEOF_TEDINFO, SIZEOF_ICONBLK, SIZEOF_BITBLK, SIZEOF_CICON = 24, 28, 34, 14, 22
+SIZEOF_USERBLK = 8
 
 # Atari ST character set 0x80..0xFF (largely CP437 up to 0xA8, but 0x9E = ß)
 ATARI_HIGH = ('ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥ßƒáíóúñÑªº¿⌐¬½¼¡«»ãõØøœŒÀÃÕ¨´†¶©®™ĳĲ'
@@ -233,6 +234,7 @@ class Object:
     text: bytes | None = None    # G_STRING, G_BUTTON, G_TITLE
     ted: Tedinfo | None = None   # G_TEXT, G_BOXTEXT, G_FTEXT, G_FBOXTEXT
     item: Item | None = None     # G_IMAGE, G_ICON, G_CICON
+    user: tuple[int, int] | None = None      # G_USERDEF: ub_code and ub_parm, None without a USERBLK in the file
     error: str | None = None
     children: list[Object] = field(default_factory=list)
 
@@ -408,6 +410,8 @@ def _decode_object(r: Reader, obj: Object) -> None:
             obj.text = r.cstr(obj.spec)
         elif obj.type in TEXT_TYPES:
             obj.ted = read_tedinfo(r, obj.spec)
+        elif obj.type == G_USERDEF and 36 <= obj.spec <= r.len - SIZEOF_USERBLK and obj.spec % 2 == 0:
+            obj.user = r.l(obj.spec), r.l(obj.spec + 4)
     except RscError as e:
         obj.error = str(e)
 

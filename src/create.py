@@ -12,7 +12,7 @@ import templates
 from document import Document, ImageElement, ImageState, Level, TextElement, TextState, TreeElement
 from i18n import N_, tr
 from objdraw import DISABLED, G_BOX, G_IBOX, G_STRING, G_TITLE, LASTOB
-from objtree import ObjState, Source, TreeState
+from objtree import ObjState, Source, TreeState, own_user
 from writer import TEXT_SIZE
 
 # What can be created, with its name in the menu
@@ -89,7 +89,7 @@ def can_copy(el) -> bool:
 
 def fresh_tree(state: TreeState, ref) -> TreeState:
     """The objects of a tree as new ones. ref: object -> element the new object shows."""
-    return TreeState(tuple(replace(o, src=Source(), flags=o.flags & ~rsc.INDIRECT, ref=ref(o)) for o in state.objects))
+    return TreeState(tuple(replace(o, src=Source(), flags=o.flags & ~rsc.INDIRECT, user=own_user(o), ref=ref(o)) for o in state.objects))
 
 
 def fitting(state):

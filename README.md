@@ -160,7 +160,13 @@ JPEG, GIF, BMP, SVG or WebP. Mouse cursors are only possible in files without bi
 A click selects an object, dragging moves it, the handles resize it. The arrow keys do the same (with Shift: size),
 Esc selects the parent. Positions snap to characters, half characters or pixels. The side panel holds type, text,
 position, flags, state, 3D kind and the look of boxes. A double click opens the image or TEDINFO of an object.
-Hints below point out objects that cannot be clicked or a dialog that cannot be left.
+Hints below point out objects that cannot be clicked, a dialog that cannot be left, or input fields of more than
+80 characters, for which a plain AES has no room.
+
+Bits 12–15 of the flags and 8–15 of the status have no common name; programs and libraries use them for their own
+purposes. They can be set one by one by their number. For objects drawn by the program (`G_USERDEF`) the side panel shows
+`ub_code` and `ub_parm` of the USERBLK. `ub_code` is usually 0 until the program enters its drawing routine, `ub_parm` is
+a number that this routine receives.
 
 Ctrl or Shift + click selects several objects, as does a rubber band drawn on the background of the dialog; with Shift
 held down it can start inside a box, too. Ctrl+A selects everything in the same box. The selected objects are moved,
@@ -244,7 +250,7 @@ accessory without an RSC file beside it.
 
 `name_rsc_tree[n]`, `name_rsc_string[n]` and `name_rsc_image[n]` (functions in Pascal) take the place of `rsrc_gaddr`. The
 numbers still come from the constants. Color icons are monochrome, because only `rsrc_load` converts them for the screen,
-and the program enters the addresses for `G_USERDEF`. The editor renews these files when saving, too.
+and the program enters its drawing routine for `G_USERDEF` (`ub_code` in the USERBLK). The editor renews these files when saving, too.
 
 ### Comments
 
