@@ -382,6 +382,7 @@ class ComparisonView(QWidget):
         if self.pair is None or not self.take_button.isEnabled():
             return
         pair, new = self.pair, self.pair.mine is None
-        el = compare.take(self.doc, self.other, pair, self.ignored())
+        with self.doc.together():
+            el = compare.take(self.doc, self.other, pair, self.ignored())
         self.status.emit(tr('„{name}“ kopiert, es steht am Ende', name=el.title) if new else
                          tr('„{name}“ übernommen; „Rückgängig“ im geöffneten Element nimmt es zurück', name=el.title))

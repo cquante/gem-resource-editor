@@ -59,6 +59,11 @@ click replaces it; a double click or a change keeps it.
 **Changes live in the node, not in the editor.** A tab can be closed at any time without losing anything; even the
 undo history stays. Changed nodes are marked with a dot ●. “Save” brings the changes into the file.
 
+In an open element, “Undo” (Ctrl+Z) concerns only this one. In the overview it takes back the last change in the whole file and
+opens the element concerned; pressed again, it goes on with the change before, until something else is done. New and deleted
+elements count as well, and what changed several elements at once, such as replacing all, is one step. “File → Reload” (Ctrl+R)
+reads the file from the disk again, after asking if there are unsaved changes.
+
 ### New files and elements
 
 “File → New …” starts an empty resource. New elements are added with “Edit → New element”, the button in the overview of a

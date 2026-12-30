@@ -6,7 +6,8 @@ The opened resource file for editing.
 Every image block (ICONBLK, CICONBLK, BITBLK), every free string and every TEDINFO is one element,
 no matter how many objects refer to it. The working state lives in the element itself, that is in
 the node of the tree, together with its undo history: editors hold nothing back and may be closed
-at any time. The state reaches the file only with Document.save().
+at any time. The state reaches the file only with Document.save(). The document itself only knows in
+which order the elements were changed, for undoing without an open editor.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import shutil
 import struct
 import tempfile
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
@@ -473,12 +475,23 @@ class Fresh:
     now: dict[int, ImageElement | TextElement]         # id of the old element -> new element
 
 
+@dataclass(eq=False)
+class Step:
+    """Something done to the file: 'edit', 'add' or 'delete'. What an edit changed is in the element."""
+    what: str
+    el: Element
+    group: object                      # steps with the same one belong together
+
+
 class Document:
     def __init__(self, path: str | Path, data: bytes | None = None):
         """data: contents of a new file that does not exist yet; `path` is only a suggestion then."""
         self.path = Path(path)
         self.untitled = data is not None
         self.listeners: list[Callable[[ImageElement | None], None]] = []
+        self.steps: list[Step] = []                  # of all elements in the order they were done
+        self.undone: list[Step] = []                 # the last one is the next to be redone
+        self._group: object = None
         data = self.path.read_bytes() if data is None else data
         self.res = rsc.parse(data)
         self.data = data
@@ -681,6 +694,28 @@ class Document:
         for fn in list(self.listeners):
             fn(el)
 
+    @contextmanager
+    def together(self, join: bool = False):
+        """Everything done inside is one step for undo_last(). join: it belongs to the step before."""
+        outer = self._group
+        self._group = outer or (self.steps[-1].group if join and self.steps else object())
+        try:
+            yield
+        finally:
+            self._group = outer
+
+    def _done(self, what: str, el: Element) -> None:
+        self.steps.append(Step(what, el, self._group or object()))
+        self.undone.clear()
+
+    @staticmethod
+    def _shift(el: Element, what: str, source: list[Step], target: list[Step]) -> bool:
+        """Move the last step of the element from one list to the other."""
+        i = next((i for i in range(len(source) - 1, -1, -1) if source[i].el is el and source[i].what == what), None)
+        if i is not None:
+            target.append(source.pop(i))
+        return i is not None
+
     def edit(self, el: Element, state, merge: object = None, name: str | None = None, note: str | None = None,
              help: tuple[str, ...] | None = None) -> None:
         """New state, name, comment or help text. merge: the same key as last time combines both into one undo step."""
@@ -689,9 +724,11 @@ class Document:
         help = el.help if help is None or not el.nameable else help
         if state == el.state and (name, note, help) == (el.name, el.note, el.help):
             return
-        if merge is None or merge != el.merge_key or not el.undo:
+        if merge is None or merge != el.merge_key or not el.undo or not self.steps or self.steps[-1].el is not el:
             el.undo.append((el.state, el.name, el.note, el.help))
             del el.undo[:-MAX_UNDO]
+            self._done('edit', el)
+        self.undone.clear()
         el.redo.clear()
         el.merge_key = merge
         self._set(el, state, name, note, help)
@@ -714,20 +751,73 @@ class Document:
         elif el.undo:
             el.redo.append((el.state, el.name, el.note, el.help))
             el.merge_key = None
+            self._shift(el, 'edit', self.steps, self.undone)
             self._set(el, *el.undo.pop())
 
     def redo(self, el: ImageElement) -> None:
         if el.redo:
             el.undo.append((el.state, el.name, el.note, el.help))
             el.merge_key = None
+            if not self._shift(el, 'edit', self.undone, self.steps):
+                self.steps.append(Step('edit', el, object()))
             self._set(el, *el.redo.pop())
+
+    def _open(self, step: Step) -> bool:
+        """Can the step be undone? Old ones cannot, see MAX_UNDO."""
+        el = step.el
+        if step.what == 'edit':
+            return bool(el.undo) and not el.gone
+        return el.gone if step.what == 'delete' else not el.gone and not self.why_kept(el)
+
+    @property
+    def can_undo(self) -> bool:
+        return any(map(self._open, reversed(self.steps)))
+
+    @property
+    def can_redo(self) -> bool:
+        return bool(self.undone)
+
+    def undo_last(self) -> list[Element]:
+        """Undo the last thing done in the whole file; returns the elements concerned."""
+        out: list[Element] = []
+        group = None
+        while self.steps and (not out or self.steps[-1].group is group):
+            step = self.steps[-1]
+            if not self._open(step):
+                self.steps.pop()
+                continue
+            group = step.group
+            if step.what == 'edit':
+                self.undo(step.el)
+            else:
+                self.undone.append(self.steps.pop())
+                self._mark_gone(step.el, step.what == 'add')
+            out.append(step.el)
+        return out
+
+    def redo_last(self) -> list[Element]:
+        out: list[Element] = []
+        group = self.undone[-1].group if self.undone else None
+        while self.undone and self.undone[-1].group is group:
+            step = self.undone[-1]
+            if step.what == 'edit' and step.el.redo:
+                self.redo(step.el)
+            elif step.what == 'edit':
+                self.undone.pop()
+                continue
+            else:
+                self.steps.append(self.undone.pop())
+                self._mark_gone(step.el, step.what == 'delete')
+            out.append(step.el)
+        return out
 
     def revert(self, el: ImageElement) -> None:
         """Discard changes; can itself be undone."""
-        if el.gone:
-            self.restore(el)
-        if el.saved is not None:                               # what is new has nothing to go back to
-            self.edit(el, el.saved, name=el.saved_name, note=el.saved_note, help=el.saved_help)
+        with self.together():
+            if el.gone:
+                self.restore(el)
+            if el.saved is not None:                           # what is new has nothing to go back to
+                self.edit(el, el.saved, name=el.saved_name, note=el.saved_note, help=el.saved_help)
 
     def _append(self, el: Element) -> None:
         """Enter an element with the next free number."""
@@ -758,6 +848,7 @@ class Document:
         elif isinstance(el, ImageElement):
             el.hint = name
         el.sync()
+        self._done('add', el)
         self.relink()
         if not quiet:
             self.notify(el)
@@ -786,15 +877,19 @@ class Document:
     def delete(self, el: Element) -> None:
         """Mark for deletion; the element stays in its place until the file is saved."""
         if not el.gone and not self.why_kept(el):
-            el.gone = True
-            self.relink()
-            self.notify(el)
+            self._done('delete', el)
+            self._mark_gone(el, True)
 
     def restore(self, el: Element) -> None:
         if el.gone:
-            el.gone = False
-            self.relink()
-            self.notify(el)
+            if not self._shift(el, 'delete', self.steps, self.undone) and not self._shift(el, 'add', self.undone, self.steps):
+                self.steps.append(Step('add', el, object()))
+            self._mark_gone(el, False)
+
+    def _mark_gone(self, el: Element, gone: bool) -> None:
+        el.gone = gone
+        self.relink()
+        self.notify(el)
 
     # ------------------------------------------------------------------ Writing
 
@@ -1143,4 +1238,6 @@ class Document:
                 el.in_file = el.state.objects
                 el.sync()
         self.data, self.res = data, fresh.res
+        there = {id(e) for e in self.images + self.all_texts + self.trees}
+        self.steps, self.undone = ([s for s in steps if id(s.el) in there] for steps in (self.steps, self.undone))
         self.relink()

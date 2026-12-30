@@ -61,6 +61,12 @@ zunächst vorläufig, der nächste Klick ersetzt ihn; Doppelklick oder eine Änd
 verloren geht, auch der Rückgängig-Verlauf bleibt. Geänderte Knoten tragen den Punkt ●. In die Datei kommen die
 Änderungen mit „Speichern“.
 
+In einem geöffneten Element betrifft „Rückgängig“ (Strg+Z) nur dieses. In der Übersicht nimmt es die letzte Änderung in der ganzen
+Datei zurück und öffnet das betroffene Element; noch einmal gedrückt, geht es mit der Änderung davor weiter, bis etwas anderes
+geschieht. Auch neue und gelöschte Elemente zählen dazu, und was mehrere Elemente auf einmal geändert hat, etwa das Ersetzen aller
+Treffer, ist ein Schritt. „Datei → Neu laden“ (Strg+R) liest die Datei wieder von der Platte, bei ungespeicherten Änderungen erst
+nach einer Rückfrage.
+
 ### Neue Dateien und Elemente
 
 „Datei → Neu …“ beginnt eine leere Resource. Neue Elemente entstehen über „Bearbeiten → Neues Element“, den Knopf in der

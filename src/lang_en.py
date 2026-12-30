@@ -1111,6 +1111,12 @@ EN = {
     'Objekte mit HIDETREE zeigen': 'Show objects with HIDETREE',
     '{n} Objekte sind im Editor ausgeblendet': '{n} objects are hidden in the editor',
     'Objekte im Editor ausblenden oder zeigen; die Datei ändert sich nicht': 'Hide or show objects in the editor; the file does not change',
+    '{n} Elemente': '{n} elements',
+    '{name} neu laden? Alle Änderungen seit dem letzten Speichern gehen verloren, auch der Verlauf für „Rückgängig“.':
+        'Reload {name}? All changes since it was last saved will be lost, including the undo history.',
+    '{name} neu geladen': '{name} reloaded',
+    'Rückgängig gemacht: {what}': 'Undone: {what}',
+    'Wiederholt: {what}': 'Redone: {what}',
     'Kasten auflösen': 'Remove box, keep contents',
     'Entfernt den Kasten, sein Inhalt bleibt an seinem Platz ({key})': 'Removes the box, its contents stay in place ({key})',
     'Achtung: Radioknöpfe aus dem Kasten gehören jetzt zur selben Gruppe wie die daneben':

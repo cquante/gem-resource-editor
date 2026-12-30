@@ -1564,8 +1564,13 @@ class ObjectEditor(QWidget):
         if data != self._known[0]:
             self._known = data, []
         if self.element.kind == 'menu':
-            (self._paste_menus if self._menus(found) else self._paste_entries)(found)
+            with self.doc.together():
+                (self._paste_menus if self._menus(found) else self._paste_entries)(found)
             return
+        with self.doc.together():                              # images that come along
+            self._paste_objects(found)
+
+    def _paste_objects(self, found: clip.Clip):
         state, cur = self.state, self.state.get(self.current) or self.state.get(0)
         parent, pos = cur.obj, None
         if cur.obj and (cur.type not in CONTAINERS or any(cur.src is s for s in self._known[1])):

@@ -403,9 +403,10 @@ def with_text(o, new: bytes) -> dict:
 
 
 def apply(doc: Document, plan: Plan) -> None:
-    """Every element gets its own undo step."""
-    for el, state in plan.changes:
-        doc.edit(el, state)
+    """Every element gets its own undo step; for the whole file it is one."""
+    with doc.together():
+        for el, state in plan.changes:
+            doc.edit(el, state)
 
 
 def create(source: Path, target: Path, rows: list[Row], menus: bool, repeat: bool) -> tuple[Plan, list[str]]:

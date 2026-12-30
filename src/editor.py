@@ -55,7 +55,7 @@ from translationdialog import LanguagesDialog, TranslationDialog
 from views import KEY, CategoryView, ElementTree, ErrorView, FileOverview, GoneView, NameDelegate
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.38'
+VERSION = '0.39'
 THREED = (('emutos', N_('Wie EmuTOS')), ('tos4', N_('Wie TOS 4.02 bis 4.04 (Falcon)')), ('', N_('Ohne, wie bis TOS 4.01')))
 TABLE_FILES = N_('Tabellen (*.csv *.CSV *.tsv *.txt);;Alle Dateien (*)')
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
@@ -79,6 +79,7 @@ class MainWindow(QMainWindow):
         self.loose: tuple | None = None             # tab that the next click may replace
         self.palette_key = self._setting('palette', PALETTES, 'tt')
         self.screen_key = self._setting('screen', objdraw.SCREEN_MODES, 'vga16')
+        self._stepping, self._followed = False, None             # see _whole_file()
         self.threed = self.settings.value('threed', 'emutos', type=str)
         self.threed = {'false': '', '': '', 'tos4': 'tos4'}.get(self.threed, 'emutos')         # up to 0.36 it was on or off
         self.extras = self._setting('extras', dict(extobj.STYLES), 'all')
@@ -236,6 +237,7 @@ class MainWindow(QMainWindow):
         self.a_open = act(m, 'document-open', N_('Öffnen …'), self.open_dialog, SK.Open)
         self.recent_menu = m.addMenu(tr('Zuletzt geöffnet'))
         self.recent_menu.aboutToShow.connect(self._fill_recent)
+        self.a_reload = act(m, 'view-refresh', N_('Neu laden'), self.reload_file, 'Ctrl+R')
         m.addSeparator()
         self.a_save = act(m, 'document-save', N_('Speichern'), self.save, SK.Save)
         self.a_save_as = act(m, 'document-save-as', N_('Speichern unter …'), self.save_as, 'Ctrl+Shift+S')
@@ -355,10 +357,47 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, tr(APP_NAME), tr('{name} lässt sich nicht öffnen:\n{e}', name=path, e=e))
             return
         self._show(doc)
+        self._remember(path)
+
+    def _remember(self, path: str | Path):
         full = str(Path(path).resolve())
         recent = [full] + [p for p in self.settings.value('recent', [], type=list) if p != full]
         self.settings.setValue('recent', recent[:10])
         self.settings.setValue('folder', str(Path(full).parent))
+
+    def reload_file(self):
+        """Read the file again; what was not saved is lost. Tabs are opened again if their elements are still there."""
+        if self.doc is None or self.doc.untitled:
+            return
+        B = QMessageBox.StandardButton
+        if self.doc.modified and QMessageBox.warning(
+                self, tr(APP_NAME), tr('{name} neu laden? Alle Änderungen seit dem letzten Speichern gehen verloren, auch der Verlauf '
+                                       'für „Rückgängig“.', name=self.doc.path.name), B.Discard | B.Cancel, B.Cancel) != B.Discard:
+            return
+        try:
+            doc = Document(self.doc.path)
+        except (rsc.RscError, OSError) as e:
+            QMessageBox.critical(self, tr(APP_NAME), tr('{name} lässt sich nicht öffnen:\n{e}', name=self.doc.path, e=e))
+            return
+        where, loose = self.where, self.tabs_by_key.get(self.loose)
+        there = {(e.kind, e.index): e for e in doc.elements}
+        named = {(e.kind, e.name): e for e in reversed(doc.elements) if e.nameable and e.name}
+
+        def again(w: QWidget) -> Element | None:
+            el = getattr(w, 'element', None)
+            if el is None or el.new:
+                return None
+            # another program may have moved it
+            return el.nameable and named.get((el.kind, el.saved_name)) or there.get((el.kind, el.index))
+        tabs = [(again(w), w is not loose, w is self.tabs.currentWidget()) for w in map(self.tabs.widget, range(1, self.tabs.count()))]
+        self._show(doc)
+        self.open_key(where if where in self.nodes else ('file',))
+        for el, keep, _ in tabs:
+            if el is not None:
+                self.open_key((el.kind, el.index), keep=keep)
+        current = next((el for el, _, now in tabs if now), None)
+        self.open_key((current.kind, current.index) if current is not None else self.where)
+        self.statusBar().showMessage(tr('{name} neu geladen', name=doc.path.name), 8000)
 
     def _show(self, doc: Document):
         while self.tabs.count() > 1:
@@ -659,6 +698,8 @@ class MainWindow(QMainWindow):
         return getattr(self.tabs.currentWidget(), 'element', None)
 
     def _tab_changed(self, i: int):
+        if not self._stepping:
+            self._followed = None
         w = self.tabs.widget(i)
         if w is self.overview and self.doc is not None and self._stale:
             self.show_overview()
@@ -760,6 +801,8 @@ class MainWindow(QMainWindow):
 
     def _changed(self, el: ImageElement | None):
         """An element has a new state (or, after saving, all of them)."""
+        if not self._stepping:
+            self._followed = None
         if el is not None:
             key = (el.kind, el.index)
             it = self.nodes.get(key)
@@ -919,14 +962,16 @@ class MainWindow(QMainWindow):
         """New elements and at once objects showing them, one below the other."""
         for kind, state, name in self._adjusted(images, '', ed.room_at(at)):
             if kind == 'layers':
-                ed.place_layers([self.doc.add('image', s, quiet=True) for s in state], name, at)
+                with self.doc.together():
+                    ed.place_layers([self.doc.add('image', s, quiet=True) for s in state], name, at)
                 at = at[0], at[1] + state[0].h
                 continue
             if kind != 'image':                                # no room for a text nobody has entered
                 state = state.with_props(xicon=0, yicon=0, xtext=0, ytext=state.h, wtext=0, htext=0)
-            el = self.doc.add(kind, state)
-            el.hint = name                                     # goes to the object
-            ed.place_image(el, at)
+            with self.doc.together():
+                el = self.doc.add(kind, state)
+                el.hint = name                                 # goes to the object
+                ed.place_image(el, at)
             at = at[0], at[1] + state.h
 
     def _place_own(self, ed: ObjectEditor, elements: list[ImageElement], at: tuple[int, int]):
@@ -936,7 +981,8 @@ class MainWindow(QMainWindow):
             at = at[0], at[1] + el.state.h
 
     def _grow_objects(self, el: ImageElement, dw: int, dh: int):
-        n = grow_objects(self.doc, el, dw, dh, self.screen_mode)
+        with self.doc.together(join=True):
+            n = grow_objects(self.doc, el, dw, dh, self.screen_mode)
         self.statusBar().showMessage(tr('{n} Objekte angepasst; rückgängig machen lässt sich das im jeweiligen Dialog', n=n), 8000)
 
     def _elements_at(self, keys: list[tuple]) -> list[Element]:
@@ -1029,7 +1075,8 @@ class MainWindow(QMainWindow):
             if any(e.kind == 'cursor' for e in found.entries) and self._why_no_import('cursor'):
                 say(self._why_no_import('cursor'))
                 return
-            new = clip.paste(self.doc, found)
+            with self.doc.together():
+                new = clip.paste(self.doc, found)
             self.open_key((new[0].kind, new[0].index) if len(new) == 1 else ('category', new[0].kind), keep=True)
             say(tr('„{name}“ eingefügt', name=new[0].title) if len(new) == 1 else tr('{n} Elemente eingefügt', n=len(new)))
             return
@@ -1345,17 +1392,47 @@ class MainWindow(QMainWindow):
         self.a_replace.setEnabled(bool(el and not el.gone and el.kind not in ('ted', 'menu', 'dialog')))
         self.a_delete.setEnabled(bool(el and not el.gone))
         self.a_save_as.setEnabled(self.doc is not None)
-        self.a_undo.setEnabled(bool(el and (el.undo or el.gone)))
-        self.a_redo.setEnabled(bool(el and el.redo))
+        whole = self._whole_file()
+        self.a_undo.setEnabled(self.doc.can_undo if whole else bool(el and (el.undo or el.gone)))
+        self.a_redo.setEnabled(self.doc.can_redo if whole else bool(el and el.redo))
+        self.a_reload.setEnabled(self.doc is not None and not self.doc.untitled)
         self.a_revert.setEnabled(bool(el and el.modified and el.saved is not None))
 
+    def _whole_file(self) -> bool:
+        """
+        Does undoing concern the last change in the whole file? Yes, if no element is open, and as long as the
+        one that is was only opened by undoing.
+        """
+        el = self.current_element()
+        return self.doc is not None and (el is None or el is self._followed)
+
     def undo(self):
-        if self.current_element():
+        if self._whole_file():
+            self._step(self.doc.undo_last, N_('Rückgängig gemacht: {what}'))
+        elif self.current_element():
             self.doc.undo(self.current_element())
 
     def redo(self):
-        if self.current_element():
+        if self._whole_file():
+            self._step(self.doc.redo_last, N_('Wiederholt: {what}'))
+        elif self.current_element():
             self.doc.redo(self.current_element())
+
+    def _step(self, step, text: str):
+        """Undo or redo something in the whole file and show the element, so that one sees what changed."""
+        self._stepping = True
+        try:
+            els = {id(e): e for e in step()}
+            shown = [e for e in els.values() if e in self.doc.elements]
+            if len(shown) == 1 and not shown[0].gone:
+                self.open_key((shown[0].kind, shown[0].index))
+        finally:
+            self._stepping = False
+        self._followed = self.current_element()
+        self._update_actions()
+        if els:
+            el = next(iter(els.values()))
+            self.statusBar().showMessage(tr(text, what=el.title if len(els) == 1 else tr('{n} Elemente', n=len(els))), 8000)
 
     def revert(self):
         if self.current_element():

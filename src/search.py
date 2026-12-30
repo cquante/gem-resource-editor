@@ -175,8 +175,9 @@ def replace_in(doc: Document, hits: list[Hit], query: Query, new: str) -> tuple[
             state = TextState(raw)
         states[id(el)] = el, state
         count += 1
-    for key, (el, state) in states.items():
-        doc.edit(el, objtree.fit_menu(el.state, state) if key in menus else state)
+    with doc.together():
+        for key, (el, state) in states.items():
+            doc.edit(el, objtree.fit_menu(el.state, state) if key in menus else state)
     return count, problems, [(el, el.state) for el, _ in states.values()]
 
 
