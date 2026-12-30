@@ -15,12 +15,24 @@ from PyQt6.QtCore import QMimeData, QSize, Qt, QUrl
 from PyQt6.QtGui import QDrag, QImage
 from PyQt6.QtWidgets import QWidget
 
+import img as gemimg
 import theme
 
 
 def file_stem(resource: str, title: str) -> str:
     name = re.sub(r'[^\w-]+', '_', title).strip('_')
     return f'{resource}_{name}' if name else resource
+
+
+def write_image(img: QImage, path: Path) -> None:
+    """The suffix decides: IMG for GEM, otherwise PNG."""
+    if path.suffix.lower() == '.img':
+        try:
+            path.write_bytes(gemimg.encode(img))
+        except gemimg.ImgError as e:
+            raise OSError(str(path)) from e
+    elif not img.save(str(path), 'PNG'):
+        raise OSError(str(path))
 
 
 def write_files(images: list[tuple[str, QImage]], folder: Path) -> list[Path]:

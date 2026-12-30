@@ -13,6 +13,8 @@ import objtree
 import trial
 from document import Document
 from objdraw import EDITABLE, OUTLINED, SCREEN_MODES
+from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 app = QApplication.instance() or QApplication([])
@@ -63,6 +65,60 @@ class InEditor(unittest.TestCase):
     def picture(self) -> bytes:
         m = self.ed.screen()[0]
         return bytes(dialogs.draw(dialogs.layout(self.el.tree, m), m, True).px)
+
+    def click(self, n: int):
+        """With the mouse on the object, at a place where nothing covers it."""
+        c, key = self.ed.canvas, self.ed.objects()[n].index
+        x, y, w, h = c.rects[key]
+        at = next((i, j) for j in range(y, y + h) for i in range(x, x + w) if c.r.hit(i, j) == key)
+        QTest.mouseClick(c, Qt.MouseButton.LeftButton, pos=QPoint(at[0] * c.zoom, at[1] * c.zoom * c.aspect))
+
+    def test_by_hand(self):
+        ed, old = self.ed, self.ed.state
+        every = list(old.get(0).children)
+        src = lambda ns: [old.get(n).src for n in ns]
+        picture = self.picture()
+        ed.select(0)
+        ed.start_order()
+        self.assertEqual(set(ed.canvas.order.values()), {0})
+        self.assertIn(f'0 von {len(every)}', ed.notes.text())
+        picked = [every[4], every[0], every[2]]
+        for n in (*picked, every[1]):
+            self.click(n)
+        self.click(every[1])                                             # taken back
+        self.click(every[3])
+        QTest.keyClick(ed.canvas, Qt.Key.Key_Backspace)
+        self.assertEqual(sorted(v for v in ed.canvas.order.values() if v), [1, 2, 3])
+        self.assertIs(ed.state, old)
+        QTest.keyClick(ed.canvas, Qt.Key.Key_Return)
+        self.assertIsNone(ed.canvas.order)
+        rest = [n for n in every if n not in picked]
+        self.assertEqual([ed.state.get(n).src for n in ed.state.get(0).children], src(picked + rest))
+        self.assertEqual(list(ed.state.get(0).children), sorted(ed.state.get(0).children))                             # numbers follow
+        self.assertEqual(self.picture(), picture)
+        self.w.undo()
+        self.assertEqual(ed.state, old)
+
+    def test_by_hand_all_and_cancel(self):
+        ed, old = self.ed, self.ed.state
+        every = list(old.get(0).children)
+        ed.select_several(every[:3])
+        ed.start_order()
+        self.assertEqual(len(ed.canvas.order), 3)
+        self.click(every[2])
+        self.click(every[5])                                             # not one of them
+        QTest.keyClick(ed.canvas, Qt.Key.Key_Escape)
+        self.assertTrue(ed.canvas.order is None and ed.state is old)
+        self.assertNotIn('Eingabetaste', ed.notes.text())
+        ed.select_several(every[:3])
+        ed.start_order()
+        for n in (every[2], every[1], every[0]):                         # the last click applies it
+            self.click(n)
+        self.assertIsNone(ed.canvas.order)
+        self.assertEqual([ed.state.get(n).src for n in ed.state.get(0).children][:4], [old.get(n).src for n in (every[2], every[1], every[0], every[3])])
+        ed.start_order()
+        ed.select(1)                                                     # doing something else ends it
+        self.assertIsNone(ed.canvas.order)
 
     def test_picture_stays(self):
         before, state = self.picture(), self.ed.state

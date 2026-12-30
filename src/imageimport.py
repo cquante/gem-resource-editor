@@ -11,6 +11,7 @@ from array import array
 from collections import Counter
 from dataclasses import dataclass, replace
 from itertools import combinations, repeat
+from pathlib import Path
 from typing import Callable
 
 from PyQt6.QtCore import QMimeData, QRect, QSize, Qt, QTimer
@@ -19,6 +20,7 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QF
                              QSlider, QSpinBox, QVBoxLayout, QWidget)
 
 import create
+import img as gemimg
 import render
 import theme
 from canvas import pix_image
@@ -58,7 +60,13 @@ class Options:
 
 # --------------------------------------------------------------------------- Reading
 
+def _is_gem(path: str) -> bool:
+    return Path(path).suffix.lower() in ('.img', '.ximg') and gemimg.is_img(path)
+
+
 def read_image(path: str) -> QImage:
+    if _is_gem(path):
+        return gemimg.read(path)
     reader = QImageReader(path)
     reader.setAutoTransform(True)
     size = reader.size()
@@ -72,7 +80,7 @@ def local_files(mime: QMimeData) -> list[str]:
 
 
 def image_files(mime: QMimeData) -> list[str]:
-    return [p for p in local_files(mime) if not p.lower().endswith('.rsc') and QImageReader(p).canRead()]
+    return [p for p in local_files(mime) if not p.lower().endswith('.rsc') and (_is_gem(p) or QImageReader(p).canRead())]
 
 
 # --------------------------------------------------------------------------- Conversion

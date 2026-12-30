@@ -51,8 +51,8 @@ TOOL_INFO = (
 )
 MODE_INFO = (('both', N_('Bild + Maske')), ('data', N_('Nur Bild')), ('mask', N_('Nur Maske')))
 SHAPE_ICONS = ('rect', 'frect', 'ellipse', 'fellipse', 'gradient', 'radial')
-PNG_FILTER = N_('PNG-Bilder (*.png)')
-IMAGE_FILTER = N_('Bilder (*.png *.gif *.bmp *.xpm *.jpg);;Alle Dateien (*)')
+EXPORT_FILTERS = (N_('PNG-Bilder (*.png)'), N_('GEM-Bilder (*.img)'))
+IMAGE_FILTER = N_('Bilder (*.png *.gif *.bmp *.xpm *.jpg *.img *.IMG);;Alle Dateien (*)')
 
 
 def css(rgb: int) -> str:
@@ -335,7 +335,7 @@ class ImageEditor(QWidget):
             ('', N_('Maske aus Bild, mit 1 Pixel Rand'), lambda: self.make_mask(True), None),
             ('transform-scale', N_('Größe ändern …'), self.resize_dialog, None), None,
             ('document-import', N_('Bild importieren …'), self.import_image, None),
-            ('document-export', N_('Als PNG exportieren …'), self.export_png, None),
+            ('document-export', N_('Als PNG oder IMG exportieren …'), self.export_image, None),
         )
         self.menu_actions = {}
         for e in entries:
@@ -943,10 +943,20 @@ class ImageEditor(QWidget):
             c.select((x, y, x + pix.w, y + pix.h))
             c.paste(pix)
 
-    def export_png(self):
+    def export_image(self):
         start = str(self.doc.path.parent / f'{imageexport.file_stem(self.doc.path.stem, self.element.title)}.png')
-        name, _ = QFileDialog.getSaveFileName(self, tr('Als PNG exportieren'), start, tr(PNG_FILTER))
+        filters = [tr(f) for f in EXPORT_FILTERS]
+        name, kind = QFileDialog.getSaveFileName(self, tr('Bild exportieren'), start, ';;'.join(filters))
         if name:
-            path = Path(name) if Path(name).suffix else Path(name + '.png')
-            if not self.to_image(self.canvas.pix).save(str(path), 'PNG'):
-                QMessageBox.warning(self, tr('Als PNG exportieren'), tr('{name} ließ sich nicht schreiben.', name=path))
+            path = Path(name)
+            if kind == filters[1] and path.suffix.lower() in ('', '.png'):                  # the name suggested was that of a PNG file
+                path = path.with_suffix('.img')
+            elif not path.suffix:
+                path = Path(name + '.png')
+            try:
+                if path != Path(name) and path.exists() and QMessageBox.question(
+                        self, tr('Bild exportieren'), tr('{name} gibt es schon. Überschreiben?', name=path.name)) != QMessageBox.StandardButton.Yes:
+                    return
+                imageexport.write_image(self.to_image(self.canvas.pix), path)
+            except OSError:
+                QMessageBox.warning(self, tr('Bild exportieren'), tr('{name} ließ sich nicht schreiben.', name=path))

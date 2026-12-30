@@ -217,10 +217,22 @@ def sort(state: TreeState, objs: list[int], rects: dict[int, Rect], covers, colu
         if group:
             parent = state.parent(group[0])
             state = state.with_obj(parent, children=tuple(next(new) if c in group else c for c in state.get(parent).children))
-    if not numbers:
-        return state
+    return _renumbered(state, pool) if numbers else state
+
+
+def _renumbered(state: TreeState, pool: set[int]) -> TreeState:
+    """Give the numbers of these objects out again in the order of the tree."""
     new = iter([n for n in state.subtree(0) if n in pool])
     return _numbered({o.obj: o for o in state.objects}, [next(new) if o.obj in pool else o.obj for o in state.objects])
+
+
+def arrange(state: TreeState, wanted: list[int], covers, numbers: bool = True) -> TreeState:
+    """Like sort(), but in an order given: objects of one box, which take the places they have had among all in it."""
+    parent = state.parent(wanted[0])
+    old = [c for c in state.get(parent).children if c in wanted]
+    new = iter(_on_top(old, wanted, covers))
+    state = state.with_obj(parent, children=tuple(next(new) if c in wanted else c for c in state.get(parent).children))
+    return _renumbered(state, {n for c in wanted for n in state.subtree(c)}) if numbers else state
 
 
 def own_user(o: ObjState) -> tuple[int, int] | None:

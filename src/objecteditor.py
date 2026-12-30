@@ -32,7 +32,7 @@ import trial
 import writer
 from document import Document, ImageElement, TedState, TextElement, TreeElement
 from i18n import N_, tr
-from objtree import (Menu, ObjState, Source, TreeState, align_keys, delete, extract, flatten, in_order, insert, is_menu, move, shape,
+from objtree import (Menu, ObjState, Source, TreeState, align_keys, arrange, delete, extract, flatten, in_order, insert, is_menu, move, shape,
                      sort)
 from texteditors import CharMap, GemLineEdit
 from views import KEY, NameEdit, RenderedView
@@ -266,9 +266,12 @@ class ObjectCanvas(RenderedView):
     dragged = pyqtSignal(object, int, int, bool)     # handle (hx, hy) or None, distance in pixels, finished?
     nudged = pyqtSignal(int, int, bool)              # arrow keys: direction, resize?
     parent_wanted = pyqtSignal()
+    ordered = pyqtSignal(object)                     # while sorting by hand: object clicked, None takes the last one back
+    order_done = pyqtSignal(bool)                    # use it?
 
     def __init__(self):
         super().__init__()
+        self.order: dict[int, int] | None = None     # while sorting by hand: number in the file -> place, 0 if none yet
         self.rects: dict[int, Geometry] = {}         # number in the file -> rectangle in the drawing
         self.current: int | None = None
         self.others: list[int] = []                  # selected as well
@@ -322,6 +325,21 @@ class ObjectCanvas(RenderedView):
             for g in self.ghosts:
                 outline(g, 2)
             return
+        if self.order is not None:
+            font = p.font()
+            font.setBold(True)
+            p.setFont(font)
+            for n, place in self.order.items():
+                if n in self.rects:
+                    r = self.to_view(self.rects[n])
+                    outline(r, 1, Qt.PenStyle.SolidLine if place else Qt.PenStyle.DashLine)
+                    if place:
+                        text = p.fontMetrics().boundingRect(str(place))
+                        badge = QRect(r.left(), r.top(), max(text.width() + 8, text.height()), text.height())
+                        p.fillRect(badge, color)
+                        p.setPen(self.palette().highlightedText().color())
+                        p.drawText(badge, Qt.AlignmentFlag.AlignCenter, str(place))
+            return
         for n in self.others:
             if n in self.rects:
                 outline(self.to_view(self.rects[n]), 1)
@@ -349,6 +367,12 @@ class ObjectCanvas(RenderedView):
         if event.button() != Qt.MouseButton.LeftButton:
             return
         pos = event.position().toPoint()
+        if self.order is not None:
+            at = self._at(event)
+            key = self.r.hit(*at) if at and self.r and self.r.hit else None
+            if key is not None:
+                self.ordered.emit(key)
+            return
         self._extend = bool(event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier))
         self._handle = None if self._extend else self.handle_at(pos)
         self._banding, self._click = self._extend, None
@@ -405,12 +429,21 @@ class ObjectCanvas(RenderedView):
             (self.toggled if self._extend else self.picked).emit(self._click)
 
     def mouseDoubleClickEvent(self, event):
+        if self.order is not None:                   # two quick clicks
+            self.mousePressEvent(event)
+            return
         at = self._at(event)
         key = self.r.hit(*at) if at and self.r and self.r.hit else None
         if key is not None and not event.modifiers():
             self.activated.emit(key)
 
     def keyPressEvent(self, event):
+        if self.order is not None:
+            if event.key() == Qt.Key.Key_Backspace:
+                self.ordered.emit(None)
+            elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Escape):
+                self.order_done.emit(event.key() != Qt.Key.Key_Escape)
+            return
         moves = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
         if event.key() in moves and self.current is not None and self._press is None:
             resize = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
@@ -504,6 +537,9 @@ class ObjectEditor(QWidget):
         self.canvas = ObjectCanvas()
         self.canvas.status.connect(self.status)
         self.canvas.picked.connect(lambda key: self.select(self._number(key)))
+        self.canvas.ordered.connect(self._order_click)
+        self.canvas.order_done.connect(self.end_order)
+        self._order: tuple[list[Source], list[Source]] | None = None                           # while sorting by hand: all, clicked
         self.canvas.toggled.connect(lambda key: self.toggle(self._number(key)))
         self.canvas.raised.connect(lambda key: self.select_several(self.selection(), self._number(key)))
         self.canvas.banded.connect(self._banded)
@@ -607,6 +643,8 @@ class ObjectEditor(QWidget):
                 self.sort_menu.addSeparator()
             else:
                 self.sort_menu.addAction(tr(entry[1]), lambda how=entry[0]: self.sort(how))
+        self.sort_menu.addSeparator()
+        self.sort_menu.addAction(tr('Von Hand: der Reihe nach anklicken'), self.start_order)
         self.sort_menu.addSeparator()
         self.a_numbers = self.sort_menu.addAction(tr('Nummern mitändern (Reihenfolge für Tab)'))
         self.a_numbers.setCheckable(True)
@@ -861,6 +899,7 @@ class ObjectEditor(QWidget):
 
     def reload(self):
         """Show the state of the element."""
+        self._leave_order()
         self.title.setText(self.element.title)
         if self._source is not None:                           # the same object as before, whatever its number is now
             self.current = self.state.find(self._source)
@@ -961,6 +1000,7 @@ class ObjectEditor(QWidget):
             tr('form_do() endet mit Objekt {item}', item=what(r.obj)))
 
     def select(self, obj: int | None):
+        self._leave_order()
         self.current, self._others = obj, []
         self._show_object()
 
@@ -971,6 +1011,7 @@ class ObjectEditor(QWidget):
     def select_several(self, objs: list[int], first: int | None = None):
         """The root only on its own. first: the one others are aligned with."""
         objs = [n for n in dict.fromkeys(objs) if n in self.parents] or objs[:1]
+        self._leave_order()
         self.current = first if first in objs else objs[0] if objs else None
         self._others = [self.state.get(n).src for n in objs if n != self.current]
         self._show_object()
@@ -1331,24 +1372,88 @@ class ObjectEditor(QWidget):
             state = self._placed(state, n, (x + dx, y + dy, w, h))
         self._store(state, merge)
 
-    def sort(self, how: str):
-        """how: see SORT; what is sorted: see objtree.sort()."""
-        old, objs, mode = self.state, self.objects(), self.screen()[0]
-        reach = {}
+    def start_order(self):
+        """Sort by hand: several objects in one box, or everything in the selected one."""
+        objs, state = self._topmost(self.selection()) or [0], self.state
+        parents = {state.parent(n) for n in objs}
+        if len(objs) > 1 and len(parents) == 1:
+            group = [c for c in state.get(parents.pop()).children if c in objs]
+        elif len(objs) == 1:
+            group = list(state.get(objs[0] if state.get(objs[0]).children or not objs[0] else parents.pop()).children)
+        else:
+            group = []
+        if len(group) < 2:
+            self.status.emit(tr('Von Hand sortieren lassen sich mehrere Objekte im selben Kasten'))
+            return
+        self._order = [state.get(n).src for n in group], []
+        self._show_order()
+        self.canvas.setFocus()
+
+    def _show_order(self):
+        every, clicked = self._order
+        index = {id(o.src): self.objects()[o.obj].index for o in self.state.objects}
+        self.canvas.order = {index[id(s)]: clicked.index(s) + 1 if s in clicked else 0 for s in every}
+        self.canvas.update()
+        self.notes.setText(tr('Objekte der Reihe nach anklicken: {n} von {all}. Noch einmal klicken oder Rücktaste nimmt zurück, '
+                              'Eingabetaste übernimmt (der Rest bleibt dahinter), Esc bricht ab.', n=len(clicked), all=len(every)))
+        self.notes.show()
+
+    def _order_click(self, key: int | None):
+        every, clicked = self._order
+        n = self._number(key)
+        while n is not None and self.state.get(n).src not in every:
+            n = self.parents.get(n)
+        if key is None:
+            clicked[-1:] = []
+        elif n is not None:
+            src = self.state.get(n).src
+            clicked.remove(src) if src in clicked else clicked.append(src)
+        if len(clicked) == len(every):
+            self.end_order(True)
+        else:
+            self._show_order()
+
+    def _leave_order(self):
+        if self._order is not None:
+            self._order = self.canvas.order = None
+            self.canvas.update()
+
+    def end_order(self, use: bool):
+        every, clicked = self._order
+        self._leave_order()
+        if use and clicked:
+            wanted = [self.state.find(s) for s in clicked + [s for s in every if s not in clicked]]
+            new = arrange(self.state, wanted, self._covers(), ObjectEditor.sort_numbers)
+            order = lambda state: [o.src for n in state.subtree(0) for o in [state.get(n)] if o.src in every]
+            kept = order(new) != clicked + [s for s in every if s not in clicked]
+            self._sorted(new)
+            if kept:
+                self.status.emit(tr('Sortiert; Objekte, die sich überlappen, behalten ihre Reihenfolge'))
+        self.reload()
+
+    def _covers(self):
+        """Do two objects overlap, contents included?"""
+        objs, mode, reach = self.objects(), self.screen()[0], {}
 
         def covers(a: int, b: int) -> bool:
             for n in (a, b):
                 if n not in reach:
                     reach[n] = dialogs.reach(objs[n], mode)
             return dialogs.overlap(reach[a], reach[b])
+        return covers
 
-        new = sort(old, self._topmost(self.selection()) or [0], {n: self.geometry_of(n) for n in objs}, covers,
-                   'c' in how, 'l' in how, 'u' in how, ObjectEditor.sort_numbers)
+    def _sorted(self, new: TreeState):
+        old = self.state
         before = {id(o.src): o.obj for o in old.objects}
         count = sum(before[id(o.src)] != o.obj for o in new.objects)
         self.restructure(new)
         self.status.emit(tr('Die Objekte stehen schon in dieser Reihenfolge') if new == old else
                          tr('Sortiert, {n} Objekte haben eine neue Nummer', n=count) if count else tr('Sortiert, alle Nummern sind geblieben'))
+
+    def sort(self, how: str):
+        """how: see SORT; what is sorted: see objtree.sort()."""
+        self._sorted(sort(self.state, self._topmost(self.selection()) or [0], {n: self.geometry_of(n) for n in self.objects()}, self._covers(),
+                          'c' in how, 'l' in how, 'u' in how, ObjectEditor.sort_numbers))
 
     def _limited(self, objs: list[int], dx: int, dy: int) -> tuple[int, int]:
         """Coordinates reach only 127 pixels to the left and up; a group must not lose its arrangement there."""

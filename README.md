@@ -158,7 +158,7 @@ cover the whole area.
 In the pixel editor the picture becomes a movable cutout, or replaces the whole image, for color icons also in all color
 depths at once (images of their own for “selected” are dropped then). “From picture file …” in the context menu of a
 category and “Import image …” in the editor do the same without dragging. Any format Qt can read will do, such as PNG,
-JPEG, GIF, BMP, SVG or WebP. Mouse cursors are only possible in files without bitmaps, because nothing else tells them apart.
+JPEG, GIF, BMP, SVG or WebP, and the GEM pictures IMG and XIMG. “Export as PNG or IMG …” in the pixel editor also writes IMG files. Mouse cursors are only possible in files without bitmaps, because nothing else tells them apart.
 
 ### Dialogs and menus
 
@@ -195,7 +195,8 @@ first menu belongs to the AES and keeps its structure.
 “Sort” arranges the objects by their position, in rows or columns from any corner: several selected objects among
 themselves, or everything in the selected box. They also get new numbers in this order, because Tab goes through the input
 fields by number; “Change numbers, too” switches this off. Nothing changes on the screen, as objects that overlap keep their order.
-Constants written by the editor and name files follow when saving, but the program has to be compiled again.
+Constants written by the editor and name files follow when saving, but the program has to be compiled again. “By hand” is for
+any other order: click the objects one after the other, each shows its number; Return leaves the rest behind them, Esc cancels.
 
 “Remove box, keep contents” (Ctrl+Shift+G) deletes the selected box, but not what is in it: that moves up into the box around it
 and stays in place on the screen. Only the border and the filling of the box disappear, and the numbers after it move up. If the box
@@ -406,6 +407,7 @@ The machine is chosen by the ROM, and QEMU runs without window and sound. With a
 | `src/objecteditor.py` | editor for dialogs and menus |
 | `src/retype.py` | turning objects into other types |
 | `src/imageexport.py` | PNG files and dragging out of the window |
+| `src/img.py` | GEM pictures (IMG, XIMG) |
 | `src/trial.py` | trying out dialogs, menus and alerts |
 | `src/extobj.py` | extended objects of MagiC and MyDial |
 | `src/imageimport.py` | conversion of pictures from other programs, adjustment dialog |

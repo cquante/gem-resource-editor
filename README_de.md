@@ -164,7 +164,7 @@ dem Bild entsprechen oder die ganze Fläche bedecken.
 Im Pixel-Editor wird das Bild ein verschiebbarer Ausschnitt oder ersetzt das ganze Bild, bei Farb-Icons auch in allen
 Farbstufen zugleich (eigene Bilder für „gewählt“ entfallen dabei). „Aus Bilddatei …“ im Kontextmenü einer Kategorie und
 „Bild importieren …“ im Editor tun dasselbe ohne Ziehen. Es geht jedes Format, das Qt lesen kann, etwa PNG, JPEG, GIF,
-BMP, SVG oder WebP. Mauszeiger sind nur in Dateien ohne Bitmaps möglich, weil sie sonst nicht zu unterscheiden sind.
+BMP, SVG oder WebP, dazu die GEM-Bilder IMG und XIMG. „Als PNG oder IMG exportieren …“ im Pixel-Editor schreibt auch IMG-Dateien. Mauszeiger sind nur in Dateien ohne Bitmaps möglich, weil sie sonst nicht zu unterscheiden sind.
 
 ### Dialoge und Menüs
 
@@ -204,7 +204,8 @@ Menüs hinzu, Kästen und Positionen passen sich an. Das erste Menü gehört dem
 untereinander oder alles im gewählten Kasten. Sie bekommen dabei auch neue Nummern in dieser Reihenfolge, denn Tab springt nach
 der Nummer durch die Eingabefelder; „Nummern mitändern“ schaltet das ab. Auf dem Bildschirm ändert sich nichts, weil Objekte, die
 sich überlappen, ihre Reihenfolge behalten. Vom Editor geschriebene Konstanten und Namensdateien ziehen beim Speichern mit, das
-Programm muss aber neu übersetzt werden.
+Programm muss aber neu übersetzt werden. „Von Hand“ ist für jede andere Reihenfolge: die Objekte nacheinander anklicken, jedes zeigt
+seine Nummer; die Eingabetaste lässt den Rest dahinter stehen, Esc bricht ab.
 
 „Kasten auflösen“ (Strg+Umschalt+G) löscht den gewählten Kasten, aber nicht seinen Inhalt: Der rückt in den Kasten darüber auf und
 bleibt auf dem Bildschirm an seinem Platz. Nur Rahmen und Füllung des Kastens verschwinden, und die Nummern dahinter rücken nach.
@@ -418,6 +419,7 @@ Die Maschine richtet sich nach dem ROM, QEMU läuft ohne Fenster und Ton. Mit ei
 | `src/objecteditor.py` | Editor für Dialoge und Menüs |
 | `src/retype.py` | Umwandeln von Objekten in andere Typen |
 | `src/imageexport.py` | PNG-Dateien und Ziehen aus dem Fenster heraus |
+| `src/img.py` | GEM-Bilder (IMG, XIMG) |
 | `src/trial.py` | Ausprobieren von Dialogen, Menüs und Alerts |
 | `src/extobj.py` | erweiterte Objekte von MagiC und MyDial |
 | `src/imageimport.py` | Umwandlung von Bildern aus anderen Programmen, Anpassungsdialog |
