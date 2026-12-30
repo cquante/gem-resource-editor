@@ -49,7 +49,8 @@ class Machine:
     mode: str                          # key of SCREEN_MODES
     floppy: int                        # KB
     emutos: bool
-    modern: bool                       # does the AES know 3D objects and color icons?
+    threed: bool                       # what the AES knows: 3D objects,
+    lines: bool                        # lines as separators and below titles, color icons
     waits: bool = False                # for a hard disk after the memory test, unless a key is pressed
 
     @property
@@ -62,16 +63,18 @@ class Machine:
 def machine_for(rom: bytes) -> Machine:
     version, emutos = int.from_bytes(rom[2:4], 'big'), rom[0x2C:0x30] == b'ETOS'
     if emutos:
-        return Machine('atari-tt', None, 'vga16', 1440, True, True) if len(rom) >= 1 << 19 else Machine('atari-st', None, 'st-high', 720, True, False)
+        if len(rom) >= 1 << 19:
+            return Machine('atari-tt', None, 'vga16', 1440, True, True, True)
+        return Machine('atari-st', None, 'st-high', 720, True, False, len(rom) >= 1 << 18)              # see TARGET_192 and TARGET_256 in config.h
     if version >= 0x400:
         sys.exit('TOS 4 läuft nur auf dem Falcon, den es in QEMU nicht gibt.')
     if version >= 0x300:                                       # TOS 3 does not run on the 68060 that this TT may have by default
-        return Machine('atari-tt', 'm68030', 'vga16', 1440, False, False, True)
+        return Machine('atari-tt', 'm68030', 'vga16', 1440, False, False, False, True)
     if version >= 0x205:
-        return Machine('atari-megaste', None, 'st-high', 1440, False, False, True)
+        return Machine('atari-megaste', None, 'st-high', 1440, False, False, False, True)
     if version < 0x104:
         sys.exit('Vor TOS 1.04 startet kein GEM-Programm von selbst.')
-    return Machine('atari-ste' if version >= 0x106 else 'atari-st', None, 'st-high', 720, False, False)
+    return Machine('atari-ste' if version >= 0x106 else 'atari-st', None, 'st-high', 720, False, False, False)
 
 
 def desktop_info(m: Machine) -> dict[str, str]:
@@ -187,6 +190,9 @@ def program(shots: list[Shot], size: int) -> bytes:
         if s.what == 'dialog':
             p.words(0x2079); p.ref(f'addrin_draw{i}')          # ob_x and ob_y of the root
             p.words(0x317C, AT, 16, 0x317C, AT, 18)
+        if s.what == 'box':                                    # menu_bar() changes the first box; the bar may be on another disk
+            p.words(0x23F9); p.ref(f'addrout_get{i}'); p.ref(f'addrin_bar{i}')
+            p.aes(f'bar{i}', 30, [1], [None])
         p.words(0x3F3C, 3, 0x4E4E, 0x548F, 0x23C0); p.ref('screen')          # Logbase
         p.words(0x2040, 0x223C); p.long(size // 4)             # clear the screen
         p.words(0x4298, 0x5381, 0x66FA)
@@ -272,7 +278,7 @@ def registers(raw: bytes, mode: objdraw.ScreenMode) -> list[bytes]:
 def drawing(doc: Document, shot: Shot, m: Machine) -> tuple[objdraw.Screen, int, int]:
     """What the editor draws, and the place of its top left corner on the screen."""
     mode, tree = objdraw.SCREEN_MODES[m.mode], doc.trees[shot.tree].tree
-    if not m.modern:
+    if not m.lines:
         tree = dialogs.seen(tree, {o.obj for o in tree.objects if o.type == G_CICON}, False)
     if shot.what == 'dialog':
         lay = dialogs.layout(tree, mode, doc.names, as_menu=False)
@@ -300,7 +306,7 @@ def drawing(doc: Document, shot: Shot, m: Machine) -> tuple[objdraw.Screen, int,
             top.w = mode.width - top.x
             covered += dialogs._extent(top, x, y)
         lay = dialogs._finish(dialogs.Layout([(top, x, y)], lines=lines), covered)
-    return dialogs.draw(lay, mode, m.modern), lay.x0, lay.y0
+    return dialogs.draw(lay, mode, m.threed, m.lines), lay.x0, lay.y0
 
 
 def compare(real: list[bytes], scr: objdraw.Screen, x0: int, y0: int) -> tuple[list[bytes], list[tuple[int, int]]]:

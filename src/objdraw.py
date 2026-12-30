@@ -376,11 +376,13 @@ class Screen:
 class Drawer:
     """Drawing environment: resolution, 3D settings, object drawing routine."""
 
-    def __init__(self, mode: ScreenMode, threed: bool = True):
+    def __init__(self, mode: ScreenMode, threed: bool = True, lines: bool | None = None):
+        """lines: like threed if not given; the EmuTOS for 256 KB has the lines, but no 3D objects."""
         self.mode = mode
+        lines = threed if lines is None else lines
         self.threed = threed                    # CONF_WITH_3D_OBJECTS
-        self.nicelines = threed                 # CONF_WITH_NICELINES: separator lines instead of dashes
-        self.extended = threed                  # CONF_WITH_EXTENDED_OBJECTS: underlined strings
+        self.nicelines = lines                 # CONF_WITH_NICELINES: separator lines instead of dashes
+        self.extended = lines                  # CONF_WITH_EXTENDED_OBJECTS: underlined strings
         self.ncolors = mode.ncolors
         self.wchar, self.hchar = mode.font.width, mode.font.height
         # init_3d()
