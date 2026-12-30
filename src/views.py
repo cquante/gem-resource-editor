@@ -152,6 +152,9 @@ class FileOverview(QWidget):
             lines.append(tr('Die Übersicht enthält die noch nicht gespeicherten Änderungen.'))
         self.facts.setText('\n'.join(lines))
         warn = list(res.warnings)
+        if res.large:                                          # first, only four are shown
+            warn.insert(0, tr('Das AES kann das große Format (Interface-Format) nicht mit rsrc_load() '
+                              'laden; das Programm braucht eine eigene Laderoutine.'))
         self.warnings.setVisible(bool(warn))
         self.warnings.setText('⚠ ' + '\n⚠ '.join(warn[:4]) + (tr('\n… und {n} weitere', n=len(warn) - 4) if len(warn) > 4 else ''))
 

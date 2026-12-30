@@ -341,6 +341,8 @@ character.
 - Before writing, the result is read again and compared with the working state.
 - The first overwrite creates a copy of the original (`NAME.RSC.bak`).
 - In the standard format, the part before the color icons is limited to 64 KB; the editor reports this.
+- The large format (Interface format) has no such limit, but `rsrc_load` cannot load it; the program needs a loader of its own.
+  The overview of the file warns about this.
 
 ## Tests
 

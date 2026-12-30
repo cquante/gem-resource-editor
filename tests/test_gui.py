@@ -715,6 +715,13 @@ class Gui(unittest.TestCase):
                 row = sum(0x80 >> x for x in range(8) if img.pixelColor(x, y).lightness() < 128)
                 self.assertEqual(row, FONT_8X16.row(c, y), hex(c))
 
+    def test_large_format_is_warned_about(self):
+        view = self.w.file_view
+        for kw in common.FORMATS:
+            self.w.load(common.sample(**kw))
+            self.assertEqual('rsrc_load()' in view.warnings.text(), bool(kw.get('large')))
+            self.assertEqual(view.warnings.isHidden(), view.warnings.text() == '⚠ ')
+
 
 if __name__ == '__main__':
     unittest.main()

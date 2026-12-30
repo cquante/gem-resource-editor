@@ -348,6 +348,8 @@ Alle Felder arbeiten im Atari-Zeichensatz, auch mit Steuerzeichen; die Tabelle r
 - Vor dem Schreiben wird das Ergebnis neu eingelesen und mit dem Arbeitsstand verglichen.
 - Beim ersten Überschreiben entsteht eine Kopie des Originals (`NAME.RSC.bak`).
 - Im Standardformat ist bei 64 KB für den Teil vor den Farb-Icons Schluss; der Editor meldet das.
+- Das große Format (Interface-Format) hat diese Grenze nicht, `rsrc_load` kann es aber nicht laden; das Programm braucht
+  eine eigene Laderoutine. Die Übersicht der Datei warnt davor.
 
 ## Tests
 

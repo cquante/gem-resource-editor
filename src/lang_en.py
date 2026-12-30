@@ -1086,4 +1086,6 @@ EN = {
     'Hilfetext für BubbleGEM': 'Help text for BubbleGEM',
     'Namen, Kommentare, Hilfetexte': 'Names, comments, help texts',
     'Kommentare und Hilfetexte': 'Comments and help texts',
+    'Das AES kann das große Format (Interface-Format) nicht mit rsrc_load() laden; das Programm braucht eine eigene Laderoutine.':
+        'The AES cannot load the large format (Interface format) with rsrc_load(); the program needs a loader of its own.',
 }
