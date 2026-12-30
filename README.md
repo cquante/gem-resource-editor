@@ -177,11 +177,15 @@ a number that this routine receives.
 menus in windows and popups. MagiC and XaAES know this type; any other AES leaves its place empty, which “View → Extended
 objects” shows, too, and a hint points it out. “Type” turns it into a `G_STRING` and back.
 
+“Type” also turns texts and buttons into formatted ones with a TEDINFO and back, and bitmaps, icons and color icons into each
+other. The editor tells if something gets lost, such as colors or the mask. It also warns about keys used twice, in menus and
+for underlined letters in dialogs.
+
 Ctrl or Shift + click selects several objects, as does a rubber band drawn on the background of the dialog; with Shift
 held down it can start inside a box, too. Ctrl+A selects everything in the same box. The selected objects are moved,
 duplicated and deleted together, and flags, status and colors apply to all of them. “Align” lines them up with the
-object clicked last (bold frame), gives them the same width or height, or distributes them evenly. Numbers do not
-change by that. In menus several objects can be moved and aligned, but only added and deleted one by one.
+object clicked last (bold frame), gives them the same width or height, or distributes them evenly. It also moves what is
+selected to the middle of the box around it or makes it as wide or high as that box. Numbers do not change by that. In menus several objects can be moved and aligned, but only added and deleted one by one.
 
 The buttons above the drawing (or the context menu) add, duplicate (Ctrl+D) and delete (Del) objects and change their
 order (Ctrl+Up, Ctrl+Down). In the list of a dialog, objects can also be dragged into another box; they stay in place
@@ -400,6 +404,7 @@ The machine is chosen by the ROM, and QEMU runs without window and sound. With a
 | `src/writer.py` | writing changes into the RSC file |
 | `src/imageeditor.py`, `src/canvas.py`, `src/pixels.py` | pixel editor, canvas, pixel operations |
 | `src/objecteditor.py` | editor for dialogs and menus |
+| `src/retype.py` | turning objects into other types |
 | `src/imageexport.py` | PNG files and dragging out of the window |
 | `src/trial.py` | trying out dialogs, menus and alerts |
 | `src/extobj.py` | extended objects of MagiC and MyDial |

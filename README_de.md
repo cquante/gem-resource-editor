@@ -183,11 +183,16 @@ stehen rechts `ub_code` und `ub_parm` des USERBLK. `ub_code` ist meist 0, bis da
 ist er für Menüs in Fenstern und Popups. MagiC und XaAES kennen diesen Typ; andere AES lassen den Platz leer. Das zeigt auch
 „Ansicht → Erweiterte Objekte“, und ein Hinweis macht darauf aufmerksam. „Typ“ macht daraus einen `G_STRING` und umgekehrt.
 
+„Typ“ macht auch aus Texten und Knöpfen formatierte mit TEDINFO und umgekehrt, ebenso aus Bitmaps, Icons und Farb-Icons die
+jeweils anderen. Geht dabei etwas verloren, etwa Farben oder die Maske, meldet das der Editor. Er weist auch auf doppelt vergebene
+Tasten hin, in Menüs und bei unterstrichenen Buchstaben in Dialogen.
+
 Strg oder Umschalt + Klick wählt mehrere Objekte, ebenso ein Rahmen, der auf dem Hintergrund des Dialogs aufgezogen
 wird; mit gedrückter Umschalttaste darf er auch in einem Kasten beginnen. Strg+A wählt alles im selben Kasten. Gewählte
 Objekte werden gemeinsam verschoben, dupliziert und gelöscht, und Flags, Status und Farben gelten für alle. „Ausrichten“
 richtet sie am zuletzt angeklickten Objekt aus (dicker Rahmen), gibt ihnen gleiche Breite oder Höhe oder verteilt sie
-gleichmäßig. Die Nummern ändern sich dadurch nicht. In Menüs lassen sich mehrere Objekte verschieben und ausrichten,
+gleichmäßig. Außerdem rückt es das Gewählte in die Mitte des Kastens darum oder macht es so breit oder hoch wie diesen.
+Die Nummern ändern sich dadurch nicht. In Menüs lassen sich mehrere Objekte verschieben und ausrichten,
 aber nur einzeln anlegen und löschen.
 
 Die Knöpfe über der Zeichnung (oder das Kontextmenü) fügen Objekte hinzu, duplizieren (Strg+D) und löschen (Entf) sie
@@ -411,6 +416,7 @@ Die Maschine richtet sich nach dem ROM, QEMU läuft ohne Fenster und Ton. Mit ei
 | `src/writer.py` | Änderungen in die RSC-Datei schreiben |
 | `src/imageeditor.py`, `src/canvas.py`, `src/pixels.py` | Pixeleditor, Zeichenfläche, Rechenschritte |
 | `src/objecteditor.py` | Editor für Dialoge und Menüs |
+| `src/retype.py` | Umwandeln von Objekten in andere Typen |
 | `src/imageexport.py` | PNG-Dateien und Ziehen aus dem Fenster heraus |
 | `src/trial.py` | Ausprobieren von Dialogen, Menüs und Alerts |
 | `src/extobj.py` | erweiterte Objekte von MagiC und MyDial |

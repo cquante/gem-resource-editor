@@ -751,7 +751,7 @@ EN = {
     'Senkrecht gleichmäßig verteilen': 'Distribute evenly down',
     'Ausrichten': 'Align',
     'Alles in diesem Kasten auswählen': 'Select everything in this box',
-    'Ausrichten am zuletzt angeklickten Objekt (dicker Rahmen); weitere Objekte mit Strg + Klick auswählen': 'Align with the object clicked last (bold frame); select more objects with Ctrl + click',
+    'Ausrichten im Kasten oder am zuletzt angeklickten Objekt (dicker Rahmen); weitere Objekte mit Strg + Klick auswählen': 'Align in the box or with the object clicked last (bold frame); select more objects with Ctrl + click',
     '{n} Objekte gewählt': '{n} objects selected',
     'Änderungen gelten für alle; Farben und 3D-Art zeigt Objekt {n}.': 'Changes apply to all of them; colors and 3D kind are those of object {n}.',
     # Pictures from other programs
@@ -1113,6 +1113,13 @@ EN = {
     '{n} Objekte sind im Editor ausgeblendet': '{n} objects are hidden in the editor',
     'Objekte im Editor ausblenden oder zeigen; die Datei ändert sich nicht': 'Hide or show objects in the editor; the file does not change',
     '{n} Elemente': '{n} elements',
+    'Waagerecht in die Mitte des Kastens': 'Horizontally to the middle of the box',
+    'Senkrecht in die Mitte des Kastens': 'Vertically to the middle of the box',
+    'So breit wie der Kasten': 'As wide as the box',
+    'So hoch wie der Kasten': 'As high as the box',
+    'Taste {key} mehrfach vergeben: Objekt {list}': 'Key {key} is used more than once: object {list}',
+    'Beim Umwandeln ging etwas verloren (Farben, Schrift, Maske oder Text); Rückgängig holt es zurück':
+        'Something was lost when converting (colors, font, mask or text); undo brings it back',
     '{name} neu laden? Alle Änderungen seit dem letzten Speichern gehen verloren, auch der Verlauf für „Rückgängig“.':
         'Reload {name}? All changes since it was last saved will be lost, including the undo history.',
     '{name} neu geladen': '{name} reloaded',

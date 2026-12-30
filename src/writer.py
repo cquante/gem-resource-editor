@@ -29,6 +29,10 @@ OFFSET_FIELDS = HEADER_FIELDS[1:10] + ('rssize',)
 TEXT_SIZE = 12                          # room for the text of a color icon
 
 
+# what ob_spec refers to; types with the same value can take each other's place
+REFERS = {21: 'ted', 22: 'ted', 29: 'ted', 30: 'ted', 26: 'text', 28: 'text', 32: 'text', 38: 'text', 23: 'bitblk', 31: 'iconblk', 33: 'cicon'}
+
+
 class WriteError(Exception):
     """The change does not fit into this file."""
 
@@ -422,8 +426,10 @@ class Patcher:
         own = objects()
         links = ([o.src.obj for o in state.objects] != sorted(own)
                  or [o.children for o in state.objects] != [tuple(c.obj for c in own[n].children) for n in sorted(own)])
-        if links:
-            self.restructure(index, state, own)
+        turned = {s.src.obj for s in state.objects if s.src.obj in own and not s.flags & INDIRECT
+                  and None is not REFERS.get(s.type) != REFERS.get(own[s.src.obj].type) is not None}
+        if links or turned:
+            self.restructure(index, state, own, turned)
             own = objects()
         for s in state.objects:
             if s.text is not None and s.text != own[s.obj].text:
@@ -450,18 +456,22 @@ class Patcher:
         self.parse()
         self.splice(at, n * SIZEOF_OBJECT, b'', ('nobs', self.h['nobs'] - n))
 
-    def restructure(self, index: int, state, own: dict[int, rsc.Object]) -> None:
-        """Bring the objects of a tree into new order and number, with new and without deleted ones."""
+    def restructure(self, index: int, state, own: dict[int, rsc.Object], turned: set[int]) -> None:
+        """
+        Bring the objects of a tree into new order and number, with new and without deleted ones.
+        turned: objects that now refer to something else; they are made anew.
+        """
+        fresh = lambda s: s.src.obj is None or s.src.obj in turned
         root = lambda: self.r.l(self.h['trindex'] + 4 * index)
         old, new = len(own), len(state.objects)
-        kept = {s.src.obj for s in state.objects}
+        kept = {s.src.obj for s in state.objects} - turned
         gone = [o.obj for o in own.values() if o.obj not in kept and (o.text is not None or o.user is not None) and not o.flags & INDIRECT]
         for n in gone:
             self.where['gone', n] = own[n].spec
         for s in state.objects:                                # texts first, so that no object ever points nowhere
-            if s.src.obj is None and s.text is not None:
+            if fresh(s) and s.text is not None:
                 self.where['new', s.obj] = self.add_data(s.text + b'\0')
-            elif s.src.obj is None and s.user is not None:
+            elif fresh(s) and s.user is not None:
                 self.where['new', s.obj] = self.add_data(self.pack('2I', *s.user))
         if new > old:
             self.splice(root() + old * SIZEOF_OBJECT, 0, bytes((new - old) * SIZEOF_OBJECT),
@@ -473,13 +483,13 @@ class Patcher:
         records = []
         for s in state.objects:
             at = base + (s.src.obj or 0) * SIZEOF_OBJECT
-            rec = bytearray(self.data[at:at + SIZEOF_OBJECT]) if s.src.obj is not None else bytearray(SIZEOF_OBJECT)
+            rec = bytearray(SIZEOF_OBJECT) if fresh(s) else bytearray(self.data[at:at + SIZEOF_OBJECT])
             ends = (s.children[0], s.children[-1]) if s.children else (0xFFFF, 0xFFFF)
             rec[2:6] = self.pack('2H', *ends)
-            if s.obj or s.src.obj is None:
+            if s.obj or fresh(s):
                 rec[0:2] = self.pack('H', after.get(s.obj, 0xFFFF))
             rec[6:12] = self.pack('3H', s.ext_type << 8 | s.type, s.flags, s.state)
-            if s.src.obj is None:
+            if fresh(s):
                 spec = (s.spec if s.spec is not None else self.where['new', s.obj] if s.text is not None or s.user is not None
                         else s.raw if s.ref is None else self.numbers[id(s.ref)] if s.type == rsc.G_CICON else self.where[id(s.ref)])
                 rec[12:16] = self.pack('I', spec)

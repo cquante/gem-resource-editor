@@ -457,7 +457,7 @@ class Gui(unittest.TestCase):
         ed.select_several([1, 3])
         self.assertFalse(ed.align_actions['vspace'].isEnabled())
         ed.select(1)
-        self.assertFalse(ed.align_button.isEnabled())
+        self.assertFalse(ed.align_actions['left'].isEnabled())
         ed.add(objecteditor.new_object(20, self.w.doc))                 # in different boxes: aligned on the screen
         ed.move_to(3, ed.current, 0)
         box = ed.state.parent(3)

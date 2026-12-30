@@ -24,12 +24,13 @@ import extobj
 import objdraw
 import objinfo
 import palettes
+import retype
 import rsc
 import templates
 import theme
 import trial
 import writer
-from document import Document, TedState, TextElement, TreeElement
+from document import Document, ImageElement, TedState, TextElement, TreeElement
 from i18n import N_, tr
 from objtree import (Menu, ObjState, Source, TreeState, align_keys, delete, extract, flatten, in_order, insert, is_menu, move, shape,
                      sort)
@@ -39,7 +40,6 @@ from views import KEY, NameEdit, RenderedView
 HANDLE = 7                             # size of a resize handle on the screen
 ZOOMS = (1, 2, 3, 4, 6)
 STEPS = (('char', N_('Einrasten: Zeichen')), ('half', N_('Einrasten: halbe Zeichen')), ('pixel', N_('Einrasten: Pixel')))
-TYPE_GROUPS = ((20, 25, 27), (26, 28, 32, 38), (21, 22, 29, 30))       # types sharing the meaning of ob_spec
 EDIT_TYPES = (29, 30)                  # G_FTEXT, G_FBOXTEXT
 MAX_FIELD = 80                         # characters of a template the AES has room for (MAX_LEN in EmuTOS, with NUL)
 FIXED_FLAGS = (rsc.INDIRECT, objdraw.LASTOB)                       # follow from the structure of the file
@@ -58,7 +58,10 @@ ALIGN = (('left', 'align-horizontal-left', N_('Linke Kanten')), ('center', 'alig
          ('bottom', 'align-vertical-bottom', N_('Untere Kanten')), None,
          ('width', '', N_('Gleiche Breite')), ('height', '', N_('Gleiche Höhe')), None,
          ('hspace', 'distribute-horizontal', N_('Waagerecht gleichmäßig verteilen')),
-         ('vspace', 'distribute-vertical', N_('Senkrecht gleichmäßig verteilen')))
+         ('vspace', 'distribute-vertical', N_('Senkrecht gleichmäßig verteilen')), None,
+         ('in_x', 'align-horizontal-center', N_('Waagerecht in die Mitte des Kastens')),
+         ('in_y', 'align-vertical-center', N_('Senkrecht in die Mitte des Kastens')),
+         ('in_w', '', N_('So breit wie der Kasten')), ('in_h', '', N_('So hoch wie der Kasten')))
 
 SORT = (('', N_('Zeilen, von links oben')), ('l', N_('Zeilen, von rechts oben')), ('u', N_('Zeilen, von links unten')),
         ('lu', N_('Zeilen, von rechts unten')), None,
@@ -180,9 +183,32 @@ class BitBox(QCheckBox):
                            else Qt.CheckState.Checked if True in values else Qt.CheckState.Unchecked)
 
 
+def repeated_keys(state: TreeState, kind: str) -> list[tuple[str, list[int]]]:
+    """Keys that several entries of a menu or visible objects of a dialog share."""
+    found: dict[bytes, list[int]] = {}
+    if kind == 'menu':
+        for o in state.objects:
+            key = extobj.shortcut(o.text) if o.type in (objdraw.G_STRING, objdraw.G_SHORTCUT) else None
+            if key and any(c > 0x20 and chr(c).isalnum() for c in key[2]):
+                found.setdefault(key[2].upper(), []).append(o.obj)
+    else:
+        todo = [0] if state.objects else []
+        while todo:
+            o = state.get(todo.pop())
+            if o.flags & objdraw.HIDETREE:
+                continue
+            todo += o.children
+            seen = extobj.look(o.type, o.ext_type, o.flags, o.state, o.text)
+            if seen is not None and seen.key.strip():
+                found.setdefault(seen.key, []).append(o.obj)
+    return [(rsc.to_edit(k), sorted(ns)) for k, ns in found.items() if len(ns) > 1]
+
+
 def check_tree(state: TreeState, tree: rsc.Tree, kind: str, mode) -> list[str]:
     """Oddities that make a dialog behave unexpectedly in the AES."""
-    out = []
+    listing = lambda ns: ', '.join(map(str, ns[:8])) + (' …' if len(ns) > 8 else '')
+    out = [tr('Taste {key} mehrfach vergeben: Objekt {list}', key=k if kind == 'menu' else f'Alt+{k}', list=listing(ns))
+           for k, ns in repeated_keys(state, kind)]
     if kind != 'dialog':
         return out
     size = {o.obj: objinfo.pixels(o, mode.font.width, mode.font.height, mode.width) for o in tree.objects}
@@ -192,7 +218,6 @@ def check_tree(state: TreeState, tree: rsc.Tree, kind: str, mode) -> list[str]:
             x, y, w, h = size.get(c.obj, (0, 0, 0, 0))
             if c.obj in size and (x < 0 or y < 0 or x + w > size[parent.obj][2] or y + h > size[parent.obj][3]):
                 outside.append(c.obj)
-    listing = lambda ns: ', '.join(map(str, ns[:8])) + (' …' if len(ns) > 8 else '')
     clickable = objdraw.SELECTABLE | objdraw.EDITABLE | objdraw.TOUCHEXIT
     for parent in state.objects:
         for i, c in enumerate(parent.children):
@@ -615,7 +640,7 @@ class ObjectEditor(QWidget):
             bar.addWidget(b)
         self.align_button = QToolButton()
         self.align_button.setIcon(theme.icon('align-horizontal-left'))
-        self.align_button.setToolTip(tr('Ausrichten am zuletzt angeklickten Objekt (dicker Rahmen); weitere Objekte mit Strg + Klick auswählen'))
+        self.align_button.setToolTip(tr('Ausrichten im Kasten oder am zuletzt angeklickten Objekt (dicker Rahmen); weitere Objekte mit Strg + Klick auswählen'))
         self.align_button.setMenu(self.align_menu)
         self.align_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         bar.addWidget(self.align_button)
@@ -679,7 +704,7 @@ class ObjectEditor(QWidget):
         self.name.editingFinished.connect(self._check_name)
         form.addRow(tr('Name'), self.name)
         self.type_box = QComboBox()
-        self.type_box.activated.connect(lambda _: self.change(type=self.type_box.currentData()))
+        self.type_box.activated.connect(lambda _: self.set_type(self.type_box.currentData()))
         form.addRow(tr('Typ'), self.type_box)
         self.form_box = QComboBox()
         self.form_box.setToolTip(tr('MagiC und XaAES zeichnen die MagiC-Arten selbst, sonst braucht das Programm eine Bibliothek wie MyDial oder cflib'))
@@ -1094,7 +1119,7 @@ class ObjectEditor(QWidget):
     def _fill_panel(self, o: rsc.Object, s: ObjState):
         self.panel_title.setText(f'<b>{tr("Objekt {n}", n=s.obj)}</b>' + (f' · {s.name}' if s.name else ''))
         self.name.show_name(s.name, self.doc.name_limit)
-        group = next((g for g in TYPE_GROUPS if s.type in g), (s.type,))
+        group = retype.choices(s) if self.element.kind != 'menu' else next((g for g in retype.SAME if s.type in g), (s.type,))
         self.type_box.clear()
         for t in group:
             self.type_box.addItem(rsc.OBJ_TYPES.get(t) or tr('Typ {n}', n=t), t)
@@ -1179,6 +1204,23 @@ class ObjectEditor(QWidget):
             return
         self._store(self.state.with_obj(self.current, **changes), merge)
 
+    def set_type(self, typ: int):
+        """Another type for the current object; an image nothing else shows disappears with it."""
+        old = self.state.get(self.current)
+        if self._loading or typ == old.type or typ not in retype.choices(old):
+            return
+        lost = retype.loses(old, typ)
+        with self.doc.together():
+            new = retype.retyped(self.doc, old, typ, self.screen()[1])
+            if new.type in retype.IMAGES and new.type != old.type:
+                font, (w, h) = self.screen()[0].font, new.ref.state.extent()
+                new = replace(new, w=encode_width(w, font.width, self.screen()[0].width), h=encode(h, font.height))
+            self._store(TreeState(tuple(new if o.obj == old.obj else o for o in self.state.objects)))
+            if isinstance(old.ref, ImageElement) and old.ref is not new.ref and not old.ref.nameable:
+                self.doc.delete(old.ref)                       # stays if something else uses it
+        if lost:
+            self.status.emit(tr('Beim Umwandeln ging etwas verloren (Farben, Schrift, Maske oder Text); Rückgängig holt es zurück'))
+
     def _store(self, state: TreeState, merge=None):
         if state != self.state:
             self.pinned.emit()
@@ -1253,6 +1295,25 @@ class ObjectEditor(QWidget):
         mode = self.screen()[0]
         return objinfo.pixels(self.objects()[obj], mode.font.width, mode.font.height, mode.width)
 
+    def _in_box(self, state: TreeState, objs: list[int], how: str) -> TreeState:
+        """Into the middle of the box around them, several objects in their arrangement, or as large as it."""
+        for parent in {self.parents[n] for n in objs}:
+            chosen = [n for n in objs if self.parents[n] == parent]
+            if how in 'wh':
+                for n in chosen:
+                    state = state.with_obj(n, **{'xy'['wh'.index(how)]: 0, how: getattr(state.get(parent), how)})
+                continue
+            i = 'xy'.index(how)
+            rects = {n: self.geometry_of(n) for n in chosen}
+            first, last = min(r[i] for r in rects.values()), max(r[i] + r[i + 2] for r in rects.values())
+            step = self._steps()[i]
+            by = round(((self.geometry_of(parent)[i + 2] - (last - first)) / 2 - first) / step) * step
+            for n, r in rects.items():
+                place = list(r)
+                place[i] = max(0, r[i] + by)
+                state = self._placed(state, n, tuple(place))
+        return state
+
     def _placed(self, state: TreeState, obj: int, new: Geometry) -> TreeState:
         """New position and size in pixels; unchanged values keep their exact stored form."""
         mode, old, changes = self.screen()[0], self.geometry_of(obj), {}
@@ -1297,6 +1358,9 @@ class ObjectEditor(QWidget):
     def align(self, how: str):
         """The selected objects with the one clicked last."""
         state, objs = self.state, self._topmost(self.selection())
+        if how.startswith('in_'):
+            self._store(self._in_box(state, objs, how[-1]))
+            return
         ref = self.current
         while ref not in objs:                                 # it moves along with a selected box
             ref = self.parents[ref]
@@ -1405,9 +1469,10 @@ class ObjectEditor(QWidget):
             a.setEnabled(on)
         for a, on in zip(self.actions_, (copy, remove, up, down)):
             a.setEnabled(on)
-        self.align_button.setEnabled(len(several) > 1 and not self.testing)
+        inside = self.element.kind != 'menu' and bool(several) and 0 not in several and not self.testing
+        self.align_button.setEnabled(len(several) > 1 and not self.testing or inside)
         for how, a in self.align_actions.items():
-            a.setEnabled(len(several) > (2 if how in ('hspace', 'vspace') else 1))
+            a.setEnabled(inside if how.startswith('in_') else len(several) > (2 if how in ('hspace', 'vspace') else 1))
         drag = self.element.regular and self.element.kind != 'menu'
         self.outline.setDragEnabled(drag)
         self.outline.setAcceptDrops(drag)
@@ -1459,7 +1524,7 @@ class ObjectEditor(QWidget):
         m.addActions(self.clip_actions)
         m.addSeparator()
         m.addActions([*self.actions_, self.a_all])
-        if self._others:
+        if self.align_button.isEnabled():
             m.addMenu(self.align_menu)
         if any(self._extent(n) for n in self.selection()):
             self.a_fit.setEnabled(self._fitted() != self.state)

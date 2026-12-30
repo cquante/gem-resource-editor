@@ -219,7 +219,7 @@ def _pixels(d: dict) -> Pixels:
     return Pixels(Pix(w, h, data, mask), colors)
 
 
-def _shared(doc: Document, kind: str, state: ImageState) -> ImageElement:
+def shared(doc: Document, kind: str, state: ImageState) -> ImageElement:
     """The image of the file that looks exactly like that, or a new one."""
     state = create.fitting(state)
     return next((e for e in doc.images if e.kind == kind and not e.gone and e.state == state), None) or doc.add(kind, state, quiet=True)
@@ -230,7 +230,7 @@ def shared_images(doc: Document, clip: Clip) -> list[ImageElement]:
     out = []
     for e in clip.entries:
         name = _named(doc, e, clip.common)[0]
-        el = _shared(doc, e.kind, e.el.state)
+        el = shared(doc, e.kind, e.el.state)
         el.hint = el.hint or name
         out.append(el)
     return out
@@ -247,7 +247,7 @@ def adopted(doc: Document, state: TreeState, own=lambda o: None, images: dict[in
     def image(old: ImageElement) -> ImageElement:
         if id(old) not in images:
             # what an object shows is a bitmap, even if it has the size of a mouse cursor
-            images[id(old)] = _shared(doc, *((old.kind, old.state) if old.kind != 'cursor' else ('image', read_state(old.items[0], 'image'))))
+            images[id(old)] = shared(doc, *((old.kind, old.state) if old.kind != 'cursor' else ('image', read_state(old.items[0], 'image'))))
         return images[id(old)]
 
     def ref(o: ObjState):
