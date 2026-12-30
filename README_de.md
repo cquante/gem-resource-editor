@@ -189,6 +189,12 @@ und ändern ihre Reihenfolge (Strg+Hoch, Strg+Runter). In der Liste eines Dialog
 Kasten ziehen; auf dem Bildschirm bleiben sie dabei an ihrem Platz. In Menüs kommen Einträge, Trennlinien und ganze
 Menüs hinzu, Kästen und Positionen passen sich an. Das erste Menü gehört dem AES und behält seinen Aufbau.
 
+„Sortieren“ ordnet die Objekte nach ihrer Lage, in Zeilen oder Spalten und von jeder Ecke aus: mehrere gewählte Objekte
+untereinander oder alles im gewählten Kasten. Sie bekommen dabei auch neue Nummern in dieser Reihenfolge, denn Tab springt nach
+der Nummer durch die Eingabefelder; „Nummern mitändern“ schaltet das ab. Auf dem Bildschirm ändert sich nichts, weil Objekte, die
+sich überlappen, ihre Reihenfolge behalten. Vom Editor geschriebene Konstanten und Namensdateien ziehen beim Speichern mit, das
+Programm muss aber neu übersetzt werden.
+
 „Hinzufügen → Bausteine“ setzt mehrere zusammengehörige Objekte auf einmal unter den Inhalt des Dialogs, etwa OK und
 Abbruch oder eine Liste mit Rollbalken; der Dialog wächst bei Bedarf. In Menüs setzt „Tastenkürzel ausrichten“ alle
 Kürzel rechtsbündig untereinander und verbreitert Kästen, die dafür zu schmal sind. Als Kürzel gilt, was nach `^`, dem

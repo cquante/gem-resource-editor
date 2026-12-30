@@ -5,7 +5,7 @@ Immutable state of an object tree and the operations on its structure.
 
 The number of an object is its position in the file. Programs address objects by number, so
 in dialogs new objects are appended and moving within the tree renumbers nothing; only
-deleting and in_order() do. Menus are always numbered in tree order, because the AES derives
+deleting, in_order() and, if wanted, sort() do. Menus are always numbered in tree order, because the AES derives
 the menu box from the number of the title (menu_sub in gemmnlib.c).
 """
 
@@ -127,6 +127,67 @@ def move(state: TreeState, obj: int, parent: int, pos: int) -> TreeState:
     siblings = list(out.get(parent).children)
     siblings.insert(pos, obj)
     return out.with_obj(parent, children=tuple(siblings))
+
+
+Rect = tuple[int, int, int, int]
+
+
+def _by_place(objs: list[int], rects: dict[int, Rect], columns: bool, left: bool, up: bool) -> list[int]:
+    """In rows from the top left, or whatever is wanted instead. What starts in the upper half of a row belongs to it."""
+    along, across = (1, 0) if columns else (0, 1)
+    rows: list[list[int]] = []
+    start = size = 0
+    for n in sorted(objs, key=lambda n: rects[n][across]):
+        at, extent = rects[n][across], rects[n][across + 2]
+        if rows and at < start + min(size, extent) / 2:
+            rows[-1].append(n)
+            size = min(size, extent)
+        else:
+            rows.append([n])
+            start, size = at, extent
+    back_along, back_across = (up, left) if columns else (left, up)
+    for row in rows:
+        row.sort(key=lambda n: (rects[n][along] * (-1 if back_along else 1), rects[n][across]))
+    return [n for row in (reversed(rows) if back_across else rows) for n in row]
+
+
+def _on_top(objs: list[int], wanted: list[int], covers) -> list[int]:
+    """As wanted, but what overlaps keeps its order, otherwise it would look and react differently."""
+    below = {n: [m for m in objs[:i] if covers(m, n)] for i, n in enumerate(objs)}
+    left, out = list(wanted), []
+    while left:
+        n = next(n for n in left if not any(m in left for m in below[n]))
+        left.remove(n)
+        out.append(n)
+    return out
+
+
+def sort(state: TreeState, objs: list[int], rects: dict[int, Rect], covers, columns: bool = False, left: bool = False,
+         up: bool = False, numbers: bool = True) -> TreeState:
+    """
+    Order by position: several objects among themselves, with a single one everything in it, or in its box if there is
+    nothing in it. rects: places of the objects in their boxes; covers: do two objects overlap? columns: down first,
+    then across; left, up: these directions instead of right and down. numbers: give the numbers of the objects
+    concerned out again in the new order, because form_do() goes through input fields by number.
+    """
+    if len(objs) == 1:
+        top = objs[0] if state.get(objs[0]).children or not objs[0] else state.parent(objs[0])
+        groups = [list(state.get(n).children) for n in state.subtree(top)]
+    else:
+        groups = [[c for c in o.children if c in objs] for o in state.objects]
+    pool: set[int] = set()
+    for group in groups:
+        if len(group) < 2 and len(objs) != 1:
+            continue
+        pool.update(n for c in group for n in state.subtree(c))
+        new = iter(_on_top(group, _by_place(group, rects, columns, left, up), covers))
+        if group:
+            parent = state.parent(group[0])
+            state = state.with_obj(parent, children=tuple(next(new) if c in group else c for c in state.get(parent).children))
+    if not numbers:
+        return state
+    new = iter([n for n in state.subtree(0) if n in pool])
+    return _numbered({o.obj: o for o in state.objects}, [next(new) if o.obj in pool else o.obj for o in state.objects])
 
 
 def own_user(o: ObjState) -> tuple[int, int] | None:

@@ -1088,4 +1088,18 @@ EN = {
     'Kommentare und Hilfetexte': 'Comments and help texts',
     'Das AES kann das große Format (Interface-Format) nicht mit rsrc_load() laden; das Programm braucht eine eigene Laderoutine.':
         'The AES cannot load the large format (Interface format) with rsrc_load(); the program needs a loader of its own.',
+    'Zeilen, von links oben': 'Rows, from the top left',
+    'Zeilen, von rechts oben': 'Rows, from the top right',
+    'Zeilen, von links unten': 'Rows, from the bottom left',
+    'Zeilen, von rechts unten': 'Rows, from the bottom right',
+    'Spalten, von links oben': 'Columns, from the top left',
+    'Spalten, von rechts oben': 'Columns, from the top right',
+    'Spalten, von links unten': 'Columns, from the bottom left',
+    'Spalten, von rechts unten': 'Columns, from the bottom right',
+    'Sortieren': 'Sort',
+    'Nummern mitändern (Reihenfolge für Tab)': 'Change numbers, too (order for Tab)',
+    'Nach der Lage sortieren: die gewählten Objekte oder den Inhalt des gewählten Kastens': 'Sort by position: the selected objects, or the contents of the selected box',
+    'Die Objekte stehen schon in dieser Reihenfolge': 'The objects are in this order already',
+    'Sortiert, {n} Objekte haben eine neue Nummer': 'Sorted, {n} objects have a new number',
+    'Sortiert, alle Nummern sind geblieben': 'Sorted, all numbers are unchanged',
 }

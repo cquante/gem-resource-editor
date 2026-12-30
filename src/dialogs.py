@@ -16,8 +16,8 @@ from dataclasses import dataclass, field, replace
 
 import extobj
 import objinfo
-from objdraw import (ADJ3DOUT, ADJ3DSTD, BLACK, G_BOX, G_IBOX, G_IMAGE, G_TITLE, HIDETREE, MAX_DEPTH,
-                     OUTLINED, SHADOWED, Drawer, Obj, Screen, ScreenMode)
+from objdraw import (ADJ3DOUT, ADJ3DSTD, BLACK, FL3DOBJ, G_BOX, G_IBOX, G_IMAGE, G_SHORTCUT, G_STRING, G_TITLE, HIDETREE,
+                     MAX_DEPTH, OUTLINED, SHADOWED, Drawer, Obj, Screen, ScreenMode)
 from rsc import DEF_MENU, DefNames, Object, Tree
 
 MAX_SIZE = 2048            # largest image edge; limits broken coordinates
@@ -78,6 +78,32 @@ def _extent(ob: Obj, ax: int, ay: int) -> list[Box]:
         for rx, ry, rw, rh in ((it.xicon, it.yicon, it.w, it.h), (it.xtext, it.ytext, it.wtext, it.htext)):
             boxes.append((ax + rx, ay + ry, ax + rx + rw, ay + ry + rh))
     return boxes
+
+
+def reach(o: Object, mode: ScreenMode) -> list[Box]:
+    """What an object and everything in it, hidden or not, really cover; positions relative to its box."""
+    out, todo = [], [(o, 0, 0, 1)]
+    while todo:
+        o, x, y, depth = todo.pop()
+        ob = convert(o, mode, None)
+        x, y, th = x + ob.x, y + ob.y, Drawer.thickness(ob)
+        m = max(0, -th) + (ADJ3DSTD if ob.flags & FL3DOBJ else 0)
+        if ob.state & OUTLINED:
+            m = max(m, 3) + ADJ3DOUT
+        s = 2 * abs(th) if ob.state & SHADOWED else 0
+        top = mode.font.height // 2 if ob.look is not None else 0          # title in the frame of a group
+        text = max(len(ob.text), *((len(ob.ted.text), len(ob.ted.template)) if ob.ted is not None else (0,)))
+        over = max(0, text * mode.font.width - ob.w)                       # of a text that is too long
+        left = 0 if ob.type in (G_STRING, G_TITLE, G_SHORTCUT) else over
+        line = 3 if ob.type == G_STRING and ob.state & 0xFF00 == 0xFF00 else 0      # MagiC draws one below the text
+        out += [(x - m - left, y - m - top, x + ob.w + over + m + s, y + ob.h + m + s + line), *_extent(ob, x, y)[1:]]
+        if depth <= MAX_DEPTH:
+            todo += [(c, x, y, depth + 1) for c in o.children]
+    return out
+
+
+def overlap(a: list[Box], b: list[Box]) -> bool:
+    return any(p[0] < q[2] and q[0] < p[2] and p[1] < q[3] and q[1] < p[3] for p in a for q in b)
 
 
 def _subtree(o: Object, mode: ScreenMode, names: DefNames | None,

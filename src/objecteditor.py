@@ -31,7 +31,7 @@ import trial
 import writer
 from document import Document, TedState, TextElement, TreeElement
 from i18n import N_, tr
-from objtree import (Menu, ObjState, Source, TreeState, align_keys, delete, extract, in_order, insert, is_menu, move, shape)
+from objtree import (Menu, ObjState, Source, TreeState, align_keys, delete, extract, in_order, insert, is_menu, move, shape, sort)
 from texteditors import CharMap, GemLineEdit
 from views import KEY, NameEdit, RenderedView
 
@@ -58,6 +58,11 @@ ALIGN = (('left', 'align-horizontal-left', N_('Linke Kanten')), ('center', 'alig
          ('width', '', N_('Gleiche Breite')), ('height', '', N_('Gleiche Höhe')), None,
          ('hspace', 'distribute-horizontal', N_('Waagerecht gleichmäßig verteilen')),
          ('vspace', 'distribute-vertical', N_('Senkrecht gleichmäßig verteilen')))
+
+SORT = (('', N_('Zeilen, von links oben')), ('l', N_('Zeilen, von rechts oben')), ('u', N_('Zeilen, von links unten')),
+        ('lu', N_('Zeilen, von rechts unten')), None,
+        ('c', N_('Spalten, von links oben')), ('cl', N_('Spalten, von rechts oben')), ('cu', N_('Spalten, von links unten')),
+        ('clu', N_('Spalten, von rechts unten')))
 
 Geometry = tuple[int, int, int, int]
 
@@ -432,6 +437,8 @@ class ObjectEditor(QWidget):
     selected = pyqtSignal()               # another object is selected, or it has changed
     pictures_wanted = pyqtSignal()        # Ctrl+V, but the clipboard holds no objects
 
+    sort_numbers = True                                        # the same in all tabs
+
     def __init__(self, doc: Document, element: TreeElement, screen):
         """screen: function returning (screen mode, palette, 3D objects)."""
         super().__init__()
@@ -567,6 +574,17 @@ class ObjectEditor(QWidget):
             how, icon, text = entry
             a = self.align_actions[how] = action(icon, tr(text), None, lambda h=how: self.align(h))
             self.align_menu.addAction(a)
+        self.sort_menu = QMenu(tr('Sortieren'), self)
+        for entry in SORT:
+            if entry is None:
+                self.sort_menu.addSeparator()
+            else:
+                self.sort_menu.addAction(tr(entry[1]), lambda how=entry[0]: self.sort(how))
+        self.sort_menu.addSeparator()
+        self.a_numbers = self.sort_menu.addAction(tr('Nummern mitändern (Reihenfolge für Tab)'))
+        self.a_numbers.setCheckable(True)
+        self.a_numbers.toggled.connect(lambda on: setattr(ObjectEditor, 'sort_numbers', on))
+        self.sort_menu.aboutToShow.connect(lambda: self.a_numbers.setChecked(ObjectEditor.sort_numbers))
         self.a_fit = QAction(tr('Größe an das Bild anpassen'), self)
         self.a_fit.triggered.connect(self.fit_to_image)
         self.a_order = QAction(tr('Nach Baumreihenfolge neu nummerieren'), self)
@@ -589,7 +607,14 @@ class ObjectEditor(QWidget):
         self.align_button.setMenu(self.align_menu)
         self.align_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         bar.addWidget(self.align_button)
-        if self.element.kind == 'menu':
+        self.sort_button = QToolButton()
+        self.sort_button.setIcon(theme.icon('view-sort'))
+        self.sort_button.setToolTip(tr('Nach der Lage sortieren: die gewählten Objekte oder den Inhalt des gewählten Kastens'))
+        self.sort_button.setMenu(self.sort_menu)
+        self.sort_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        if self.element.kind != 'menu':
+            bar.addWidget(self.sort_button)
+        else:
             b = QToolButton()
             b.setDefaultAction(self.a_keys)
             bar.addWidget(b)
@@ -599,6 +624,7 @@ class ObjectEditor(QWidget):
         """Follow a change between light and dark."""
         self.add_button.setIcon(theme.icon('list-add'))
         self.align_button.setIcon(theme.icon('align-horizontal-left'))
+        self.sort_button.setIcon(theme.icon('view-sort'))
         for a, name in self.icons:
             a.setIcon(theme.icon(name))
 
@@ -1184,6 +1210,25 @@ class ObjectEditor(QWidget):
             state = self._placed(state, n, (x + dx, y + dy, w, h))
         self._store(state, merge)
 
+    def sort(self, how: str):
+        """how: see SORT; what is sorted: see objtree.sort()."""
+        old, objs, mode = self.state, self.objects(), self.screen()[0]
+        reach = {}
+
+        def covers(a: int, b: int) -> bool:
+            for n in (a, b):
+                if n not in reach:
+                    reach[n] = dialogs.reach(objs[n], mode)
+            return dialogs.overlap(reach[a], reach[b])
+
+        new = sort(old, self._topmost(self.selection()) or [0], {n: self.geometry_of(n) for n in objs}, covers,
+                   'c' in how, 'l' in how, 'u' in how, ObjectEditor.sort_numbers)
+        before = {id(o.src): o.obj for o in old.objects}
+        count = sum(before[id(o.src)] != o.obj for o in new.objects)
+        self.restructure(new)
+        self.status.emit(tr('Die Objekte stehen schon in dieser Reihenfolge') if new == old else
+                         tr('Sortiert, {n} Objekte haben eine neue Nummer', n=count) if count else tr('Sortiert, alle Nummern sind geblieben'))
+
     def _limited(self, objs: list[int], dx: int, dy: int) -> tuple[int, int]:
         """Coordinates reach only 127 pixels to the left and up; a group must not lose its arrangement there."""
         places = [self.geometry_of(n) for n in objs]
@@ -1287,6 +1332,8 @@ class ObjectEditor(QWidget):
         self.add_button.setEnabled(ok)
         self.a_keys.setEnabled(not self.testing and self.menu() is not None)
         self.a_order.setEnabled(ok and self.element.kind != 'menu')
+        self.sort_button.setEnabled(ok and self.element.kind != 'menu')
+        self.sort_menu.setEnabled(self.sort_button.isEnabled())
         taken = self._copied()
         take = bool(taken) and not self.testing and not any(self._locked(c) for c in taken)
         put = ok
@@ -1354,6 +1401,8 @@ class ObjectEditor(QWidget):
             self.a_fit.setEnabled(self._fitted() != self.state)
             m.addAction(self.a_fit)
         m.addSeparator()
+        if self.element.kind != 'menu':
+            m.addMenu(self.sort_menu)
         m.addAction(self.a_keys if self.element.kind == 'menu' else self.a_order)
         m.exec((widget.viewport() if widget is self.outline else widget).mapToGlobal(pos))
 

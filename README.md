@@ -183,6 +183,11 @@ order (Ctrl+Up, Ctrl+Down). In the list of a dialog, objects can also be dragged
 on the screen. In menus, entries, separators and whole menus are added, and boxes and positions adjust themselves. The
 first menu belongs to the AES and keeps its structure.
 
+“Sort” arranges the objects by their position, in rows or columns from any corner: several selected objects among
+themselves, or everything in the selected box. They also get new numbers in this order, because Tab goes through the input
+fields by number; “Change numbers, too” switches this off. Nothing changes on the screen, as objects that overlap keep their order.
+Constants written by the editor and name files follow when saving, but the program has to be compiled again.
+
 “Add → Blocks” puts several objects that belong together below the contents of the dialog, such as OK and Cancel or a
 list with scroll bar; the dialog grows if necessary. In menus, “Align keys” lines up all keys at the right edge and widens
 boxes that are too narrow for that. A key is what follows `^`, the arrow for Shift or the character for Alternate, or
