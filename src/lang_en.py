@@ -1048,6 +1048,8 @@ EN = {
     'Die Ausgabe muss zur gespeicherten Datei passen. Jetzt speichern?': 'The output has to match the saved file. Save now?',
     'Farb-Icons gibt es im Quelltext nur einfarbig, weil erst rsrc_load() sie für den Bildschirm umwandelt: {list}': 'Color icons are monochrome in source code, because only rsrc_load() converts them for the screen: {list}',
     'Die Zeichenfunktion muss das Programm in den USERBLK eintragen (ub_code): {list}': 'The program has to enter its drawing routine in the USERBLK (ub_code): {list}',
+    'Text mit Kürzel rechts (G_SHORTCUT)': 'Text with key at the right (G_SHORTCUT)',
+    'G_SHORTCUT zeichnen nur AES wie MagiC und XaAES, bei anderen bleibt der Platz leer: Objekt {list}': 'G_SHORTCUT is drawn only by an AES such as MagiC and XaAES, others leave its place empty: object {list}',
     'USERBLK von Objekt {n}': 'USERBLK of object {n}',
     'Vom Programm gezeichnet (G_USERDEF)': 'Drawn by the program (G_USERDEF)',
     'Eingabefeld mit mehr als {n} Zeichen; bei einfachen AES wie EmuTOS reicht der Speicher dafür nicht: Objekt {list}': 'Input field of more than {n} characters; a plain AES such as EmuTOS has no room for that: object {list}',

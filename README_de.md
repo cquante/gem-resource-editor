@@ -173,6 +173,10 @@ eigene Zwecke. Sie lassen sich einzeln über ihre Nummer setzen. Bei Objekten, d
 stehen rechts `ub_code` und `ub_parm` des USERBLK. `ub_code` ist meist 0, bis das Programm seine Zeichenfunktion einträgt,
 `ub_parm` ist eine Zahl, die diese Funktion bekommt.
 
+`G_SHORTCUT` ist ein Text, dessen Tastenkürzel (wie in Menüs, zum Beispiel `^O`) am rechten Rand des Objekts steht. Gedacht
+ist er für Menüs in Fenstern und Popups. MagiC und XaAES kennen diesen Typ; andere AES lassen den Platz leer. Das zeigt auch
+„Ansicht → Erweiterte Objekte“, und ein Hinweis macht darauf aufmerksam. „Typ“ macht daraus einen `G_STRING` und umgekehrt.
+
 Strg oder Umschalt + Klick wählt mehrere Objekte, ebenso ein Rahmen, der auf dem Hintergrund des Dialogs aufgezogen
 wird; mit gedrückter Umschalttaste darf er auch in einem Kasten beginnen. Strg+A wählt alles im selben Kasten. Gewählte
 Objekte werden gemeinsam verschoben, dupliziert und gelöscht, und Flags, Status und Farben gelten für alle. „Ausrichten“

@@ -11,10 +11,10 @@ the menu box from the number of the title (menu_sub in gemmnlib.c).
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field, replace
 
 import rsc
+from extobj import shortcut
 from objdraw import DISABLED, G_BOX, G_IBOX, G_STRING, G_TITLE, LASTOB
 
 
@@ -298,15 +298,6 @@ def span(menu: Menu) -> int:
     """Characters the menu bar reaches to."""
     last = menu.state.get(menu.titles[-1])
     return sum(v & 0xFF for v in (menu.active.x, last.x, last.w))
-
-
-_SHORTCUT = re.compile(rb'(.*[^ ])( +)([\^\x01\x07][^ ]{1,5})|(.*[^ ])(  +)([^ ]{1,5})', re.S)
-
-
-def shortcut(text: bytes | None) -> tuple[bytes, bytes, bytes] | None:
-    """Entry, gap and key at its right edge: a character after ^, Shift or Alt, or something short after a wide gap."""
-    m = _SHORTCUT.fullmatch((text or b'').rstrip(b' '))
-    return (m.groups()[:3] if m[1] else m.groups()[3:]) if m else None
 
 
 def fit_menu(old: TreeState, new: TreeState) -> TreeState:

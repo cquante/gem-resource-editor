@@ -29,9 +29,10 @@ OBJ_TYPES = {
     20: 'G_BOX', 21: 'G_TEXT', 22: 'G_BOXTEXT', 23: 'G_IMAGE', 24: 'G_USERDEF',
     25: 'G_IBOX', 26: 'G_BUTTON', 27: 'G_BOXCHAR', 28: 'G_STRING', 29: 'G_FTEXT',
     30: 'G_FBOXTEXT', 31: 'G_ICON', 32: 'G_TITLE', 33: 'G_CICON',
+    38: 'G_SHORTCUT',
 }
 IMAGE_TYPES = (G_IMAGE, G_ICON, G_CICON)
-STRING_TYPES = (26, 28, 32)          # G_BUTTON, G_STRING, G_TITLE
+STRING_TYPES = (26, 28, 32, 38)      # G_BUTTON, G_STRING, G_TITLE, G_SHORTCUT
 TEXT_TYPES = (21, 22, 29, 30)        # G_TEXT, G_BOXTEXT, G_FTEXT, G_FBOXTEXT
 
 HEADER_FIELDS = (
@@ -231,7 +232,7 @@ class Object:
     spec: int = -1               # ob_spec after resolving INDIRECT
     tree: int | None = None
     obj: int | None = None       # object number in the tree
-    text: bytes | None = None    # G_STRING, G_BUTTON, G_TITLE
+    text: bytes | None = None    # G_STRING, G_BUTTON, G_TITLE, G_SHORTCUT
     ted: Tedinfo | None = None   # G_TEXT, G_BOXTEXT, G_FTEXT, G_FBOXTEXT
     item: Item | None = None     # G_IMAGE, G_ICON, G_CICON
     user: tuple[int, int] | None = None      # G_USERDEF: ub_code and ub_parm, None without a USERBLK in the file

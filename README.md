@@ -168,6 +168,10 @@ purposes. They can be set one by one by their number. For objects drawn by the p
 `ub_code` and `ub_parm` of the USERBLK. `ub_code` is usually 0 until the program enters its drawing routine, `ub_parm` is
 a number that this routine receives.
 
+`G_SHORTCUT` is a text whose key (as in menus, for example `^O`) is drawn at the right edge of the object. It is meant for
+menus in windows and popups. MagiC and XaAES know this type; any other AES leaves its place empty, which “View → Extended
+objects” shows, too, and a hint points it out. “Type” turns it into a `G_STRING` and back.
+
 Ctrl or Shift + click selects several objects, as does a rubber band drawn on the background of the dialog; with Shift
 held down it can start inside a box, too. Ctrl+A selects everything in the same box. The selected objects are moved,
 duplicated and deleted together, and flags, status and colors apply to all of them. “Align” lines them up with the

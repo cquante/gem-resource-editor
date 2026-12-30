@@ -38,14 +38,14 @@ from views import KEY, NameEdit, RenderedView
 HANDLE = 7                             # size of a resize handle on the screen
 ZOOMS = (1, 2, 3, 4, 6)
 STEPS = (('char', N_('Einrasten: Zeichen')), ('half', N_('Einrasten: halbe Zeichen')), ('pixel', N_('Einrasten: Pixel')))
-TYPE_GROUPS = ((20, 25, 27), (26, 28, 32), (21, 22, 29, 30))       # types sharing the meaning of ob_spec
+TYPE_GROUPS = ((20, 25, 27), (26, 28, 32, 38), (21, 22, 29, 30))       # types sharing the meaning of ob_spec
 EDIT_TYPES = (29, 30)                  # G_FTEXT, G_FBOXTEXT
 MAX_FIELD = 80                         # characters of a template the AES has room for (MAX_LEN in EmuTOS, with NUL)
 FIXED_FLAGS = (rsc.INDIRECT, objdraw.LASTOB)                       # follow from the structure of the file
 FL3D = ((0, N_('ohne')), (0x0200, 'FL3DIND'), (0x0400, 'FL3DBAK'), (0x0600, 'FL3DACT'))
 
 CONTAINERS = (20, 25, 27)              # G_BOX, G_IBOX, G_BOXCHAR: new objects go inside, otherwise beside
-NEW_TYPES = ((28, N_('Text (G_STRING)')), (26, N_('Knopf (G_BUTTON)')), (29, N_('Eingabefeld (G_FTEXT)')),
+NEW_TYPES = ((28, N_('Text (G_STRING)')), (38, N_('Text mit Kürzel rechts (G_SHORTCUT)')), (26, N_('Knopf (G_BUTTON)')), (29, N_('Eingabefeld (G_FTEXT)')),
              (21, N_('Formatierter Text (G_TEXT)')), (22, N_('Text im Kasten (G_BOXTEXT)')), None,
              (20, N_('Kasten (G_BOX)')), (25, N_('Unsichtbarer Kasten (G_IBOX)')), (27, N_('Kasten mit Zeichen (G_BOXCHAR)')),
              (24, N_('Vom Programm gezeichnet (G_USERDEF)')))
@@ -73,6 +73,7 @@ def new_object(kind: int, doc: Document) -> ObjState:
     o = ObjState(0, kind, 0, 0, 0, 0, 0, len(text), 1)
     changes = {
         28: lambda: dict(text=rsc.from_edit(text)),
+        38: lambda: dict(text=rsc.from_edit(text + '  ^T'), w=len(text) + 6),
         26: lambda: dict(text=rsc.from_edit(tr('Knopf')), w=10, flags=objdraw.SELECTABLE),
         29: lambda: dict(ref=ted('', tr('Name: {field}', field='_' * 10), 'X' * 10), w=16, flags=objdraw.EDITABLE),
         21: lambda: dict(ref=ted(text)),
@@ -209,6 +210,9 @@ def check_tree(state: TreeState, tree: rsc.Tree, kind: str, mode) -> list[str]:
     if long:
         out.append(tr('Eingabefeld mit mehr als {n} Zeichen; bei einfachen AES wie EmuTOS reicht der Speicher dafür nicht: Objekt {list}',
                       n=MAX_FIELD, list=listing(long)))
+    keys = [o.obj for o in state.objects if o.type == objdraw.G_SHORTCUT]
+    if keys:
+        out.append(tr('G_SHORTCUT zeichnen nur AES wie MagiC und XaAES, bei anderen bleibt der Platz leer: Objekt {list}', list=listing(keys)))
     default = [o.obj for o in state.objects if o.flags & objdraw.DEFAULT]
     if len(default) > 1:
         out.append(tr('Mehrere Objekte mit DEFAULT, die Eingabetaste löst nur eines aus: Objekt {list}',
@@ -1495,7 +1499,7 @@ class ObjectEditor(QWidget):
         if not self.menu().can_insert(self.current):
             self.status.emit(tr('Zum Einfügen einen Eintrag oder Titel wählen; das erste Menü gehört dem AES.'))
             return
-        if any(tops.get(c).type != objdraw.G_STRING or tops.get(c).text is None for c in tops.get(0).children):
+        if any(tops.get(c).type not in (objdraw.G_STRING, objdraw.G_SHORTCUT) or tops.get(c).text is None for c in tops.get(0).children):
             self.status.emit(tr('In ein Menü lassen sich nur Texte (G_STRING) einfügen.'))
             return
         state, at, srcs = self.state, self.state.get(self.current).src, []
@@ -1503,7 +1507,7 @@ class ObjectEditor(QWidget):
             line = o.state & objdraw.DISABLED and not o.text.strip(b'-')
             state, at = Menu(state).add_item(state.find(at), None if line else o.text)
             n = state.find(at)
-            state = state.with_obj(n, state=o.state, name=o.name, ext_type=o.ext_type, flags=state.get(n).flags | o.flags)
+            state = state.with_obj(n, type=o.type, state=o.state, name=o.name, ext_type=o.ext_type, flags=state.get(n).flags | o.flags)
             srcs.append(at)
         self.restructure(state, srcs[0])
         self.status.emit(tr('{n} Objekte eingefügt', n=len(srcs)))

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from extobj import Look
+from extobj import Look, split_right
 from fonts import FONT_6X6, FONT_8X8, FONT_8X16, Font
 from i18n import N_, tr
 from palettes import VDI_TO_HW
@@ -28,6 +28,7 @@ from rsc import Bitmap, Item, Tedinfo, Variant, atari_chr
 # object types (obdefs.h)
 G_BOX, G_TEXT, G_BOXTEXT, G_IMAGE, G_USERDEF, G_IBOX, G_BUTTON, G_BOXCHAR, \
     G_STRING, G_FTEXT, G_FBOXTEXT, G_ICON, G_TITLE, G_CICON = range(20, 34)
+G_SHORTCUT = 38                        # MagiC, XaAES: a string with its key at the right edge
 TEXT_TYPES = (G_TEXT, G_BOXTEXT, G_FTEXT, G_FBOXTEXT)
 
 # object flags
@@ -396,7 +397,7 @@ class Drawer:
         return VDI4COMP[color] if self.ncolors <= 4 else VDI16COMP[color]
 
     def xor_is_ok(self, obj: Obj, flags: int) -> bool:
-        if obj.type in (G_IBOX, G_STRING, G_TITLE):
+        if obj.type in (G_IBOX, G_STRING, G_TITLE, G_SHORTCUT):
             return True
         if obj.type == G_IMAGE or flags & FL3DOBJ:
             return False
@@ -545,7 +546,10 @@ class Drawer:
         if obj.look is not None and obj.look.kind != 'key':
             self.draw_extended(scr, obj, t)
             return
-        shown = obj.look.text if obj.look is not None else obj.text
+        shown, right = obj.look.text if obj.look is not None else obj.text, b''
+        if obtype == G_SHORTCUT:                               # a plain AES draws nothing but the state of an unknown type
+            obtype = G_STRING
+            shown, right = split_right(shown or b'') if self.mode.extras else (b'', b'')
 
         bcol, icol = BLACK, WHITE
         if obtype != G_STRING:
@@ -635,6 +639,8 @@ class Drawer:
                 scr.line(x, y + h // 2, x + w - 1, y + h // 2, BLACK)
             else:
                 scr.text(tmpx, tmpy, shown, tcol, MD_TRANS)
+                if right:
+                    scr.text(max(x + w, tmpx + (n + 1 + len(right)) * self.wchar) - len(right) * self.wchar, tmpy, right, tcol, MD_TRANS)
                 if obj.look is not None:
                     self.underline(scr, tmpx, tmpy, obj.look, tcol)
             if obj.look is None and self.extended and obtype == G_STRING and state & WHITEBAK and (state & 0xFF00) == 0xFF00:

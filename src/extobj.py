@@ -15,6 +15,7 @@ If both are present, the one of MagiC counts, as in the dialogs of ResourceMaste
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from i18n import N_
@@ -59,6 +60,21 @@ def look(typ: int, ext: int, flags: int, state: int, text: bytes | None, style: 
         return None
     at = text.find(b'[')
     return Look(kind, text, None) if at < 0 or at + 1 >= len(text) else Look(kind, text[:at] + text[at + 1:], at)
+
+
+_SHORTCUT = re.compile(rb'(.*[^ ])( +)([\^\x01\x07][^ ]{1,5})|(.*[^ ])(  +)([^ ]{1,5})', re.S)
+
+
+def shortcut(text: bytes | None) -> tuple[bytes, bytes, bytes] | None:
+    """Entry, gap and key at its right edge: a character after ^, Shift or Alt, or something short after a wide gap."""
+    m = _SHORTCUT.fullmatch((text or b'').rstrip(b' '))
+    return (m.groups()[:3] if m[1] else m.groups()[3:]) if m else None
+
+
+def split_right(text: bytes) -> tuple[bytes, bytes]:
+    """G_SHORTCUT: what is drawn at the left and at the right edge. Blanks at the end remain as a margin."""
+    m = shortcut(text)
+    return (m[0], m[2] + text[len(text.rstrip(b' ')):]) if m else (text, b'')
 
 
 # --------------------------------------------------------------------------- Making them
