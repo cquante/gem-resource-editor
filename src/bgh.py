@@ -12,7 +12,8 @@ Spezifikation v1.2” by Armin Diedering, bgh.hyp).
   #Alert 018             an alert, by the number of its free string; objects 1 to 3 are its buttons
   #User 000              asked for by the program itself
 
-A “|” is a line break in the bubble and “||” the character itself, so an empty line needs a blank: “| |”. All other lines mean nothing and are kept. A text “^” depends on the order of
+A “|” is a line break in the bubble. Release 07 of BubbleGEM shows “||” as an empty line, but the published source of
+08-beta as the character itself; “| |” is an empty line in both. All other lines mean nothing and are kept. A text “^” depends on the order of
 the lines, so it is resolved when reading and made again when writing. There is also a binary form, which only
 BGH.PRG is supposed to write.
 """
@@ -131,19 +132,13 @@ def clean(text: str) -> str:
 
 
 def stored(text: str) -> str:
-    """Input with line breaks as BubbleGEM wants it."""
-    out = ''
-    for i, line in enumerate(text.split('\n')):
-        line = clean(line).replace('|', '||')
-        # a break before nothing or before “||” would be taken for that character
-        out += line if not i else '|' + (' ' if not line or line[0] == '|' else '') + line
-    return out
+    """Input with line breaks as BubbleGEM wants it; an empty line gets a blank, see above."""
+    return '|'.join(line or ' ' if i else line for i, line in enumerate(clean(text).split('|')))
 
 
 def shown(text: str) -> str:
     """The reverse: a stored text with line breaks."""
-    lines = [part.replace('\0', '|') for part in text.replace('||', '\0').split('|')]
-    return '\n'.join('' if x == ' ' else x for x in lines)
+    return '\n'.join('' if x == ' ' else x for x in text.split('|'))
 
 
 def _moved(moves: Moves, key: Key) -> Key | None:

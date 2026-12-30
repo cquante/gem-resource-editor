@@ -31,7 +31,7 @@ class HelpEdit(QPlainTextEdit):
 
     def _changed(self):
         text = self.toPlainText()
-        clean = '\n'.join(map(bgh.clean, text.split('\n')))
+        clean = bgh.clean(text).replace('|', '\n')
         if clean != text:
             at = self.textCursor().position()
             self._put(clean)
@@ -160,7 +160,7 @@ class CommonTexts(QDialog):
         self.resize(760, 460)
         lay = QVBoxLayout(self)
         about = QLabel(tr('More: Texte, auf die Objekte mit >Nummer verweisen (nur Gruppe 0). User: Texte, die das Programm selbst abruft. '
-                          '„{bar}“ ist ein Zeilenumbruch, „{twice}“ das Zeichen selbst, ein leerer Text löscht den Eintrag.', bar='|', twice='||'))
+                          '„{bar}“ ist ein Zeilenumbruch, ein leerer Text löscht den Eintrag.', bar='|'))
         about.setWordWrap(True)
         about.setTextFormat(Qt.TextFormat.PlainText)
         lay.addWidget(about)
