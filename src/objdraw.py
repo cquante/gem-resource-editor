@@ -612,8 +612,8 @@ class Drawer:
                 text = bytes(((spec >> 24) & 0xFF,))
             if text is not None:
                 r = inside(t, tmpth)
-                if movetext and not state & SELECTED:
-                    r = (r[0] - 1, r[1] - 1, r[2], r[3])
+                if movetext:                                   # the EmuTOS of 2023 did this like for buttons, see below
+                    r = (r[0] + 1, r[1], r[2], r[3]) if state & SELECTED else (r[0], r[1] - 1, r[2], r[3])
                 self.gr_gtext(scr, just, font, text, r, tcol, tmode)
             elif obtype == G_IMAGE and obj.image is not None:
                 color = obj.image_color
@@ -637,7 +637,7 @@ class Drawer:
                 if movetext and not state & SELECTED:
                     tmpx, tmpy = tmpx - 1, tmpy - 1
             if (self.nicelines and obtype == G_STRING and state & DISABLED
-                    and shown.strip(b'-') == b''):
+                    and n > 3 and shown.strip(b'-') == b''):
                 scr.line(x, y + h // 2, x + w - 1, y + h // 2, BLACK)
             else:
                 scr.text(tmpx, tmpy, shown, tcol, MD_TRANS)

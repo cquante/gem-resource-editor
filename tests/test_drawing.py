@@ -5,7 +5,7 @@ import unittest
 import common
 import dialogs
 import objdraw
-from objdraw import DISABLED
+from objdraw import DISABLED, FL3DACT, G_BOXCHAR, G_STRING, SELECTED, Drawer, Obj, Screen
 
 
 class Drawing(unittest.TestCase):
@@ -30,6 +30,30 @@ class Drawing(unittest.TestCase):
         scr = dialogs.draw(lay, mode)
         parities = {(i + j) & 1 for j in range(y, y + ob.h) for i in range(x, x + ob.w) if scr.px[(j - lay.y0) * scr.w + i - lay.x0]}
         self.assertEqual(len(parities), 1)
+
+    def test_separators(self):
+        """Four dashes or more become a line in a string that is DISABLED."""
+        for n in range(1, 7):
+            rows = {y for y, _ in self.ink(Obj(G_STRING, w=48, h=16, state=DISABLED, text=b'-' * n))}
+            self.assertEqual(rows == {8}, n > 3, n)
+
+    def test_text_of_3d_objects(self):
+        """In indicators the text stays, in activators it is one pixel higher, or one to the right if selected."""
+        def text(flags, state):
+            ink = self.ink(Obj(G_BOXCHAR, 8, 8, 32, 24, flags, state, spec=0x41 << 24 | 0x1100), 12)
+            return min(x for _, x in ink), min(y for y, _ in ink)
+        x, y = text(0, 0)
+        self.assertEqual(text(FL3DACT, 0), (x, y - 1))
+        self.assertEqual(text(FL3DACT, SELECTED), (x + 1, y))
+
+    @staticmethod
+    def ink(ob, margin=0):
+        """Rows and columns of the black pixels, without the border."""
+        mode = objdraw.SCREEN_MODES['st-high']
+        scr = Screen(64, 48, mode)
+        Drawer(mode).draw(scr, ob, ob.x, ob.y)
+        return {(i // 64, i % 64) for i, v in enumerate(scr.px) if v == objdraw.BLACK and ob.x + margin <= i % 64 < ob.x + ob.w - margin
+                and ob.y + (3 if margin else 0) <= i // 64 < ob.y + ob.h - (3 if margin else 0)}
 
     @staticmethod
     def places(lay):
