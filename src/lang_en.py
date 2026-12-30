@@ -1116,6 +1116,17 @@ EN = {
     '{n} Objekte sind im Editor ausgeblendet': '{n} objects are hidden in the editor',
     'Objekte im Editor ausblenden oder zeigen; die Datei ändert sich nicht': 'Hide or show objects in the editor; the file does not change',
     '{n} Elemente': '{n} elements',
+    'Platzhalter': 'Wildcards',
+    '* beliebig viele Zeichen, ? genau eines, [a-z] eines davon; verglichen wird der ganze Text, also *text* für „enthält“. Damit lässt sich nur suchen, nicht ersetzen.':
+        '* any number of characters, ? exactly one, [a-z] one of these; the whole text is compared, so *text* means “contains”. This is only for finding, not for replacing.',
+    'Vorsilbe für Namen …': 'Prefix for names …',
+    'Vorsilbe für Namen': 'Prefix for names',
+    'Bekommt ein Objekt zum ersten Mal einen Namen, beginnt er mit den ersten Zeichen des Namens seines Dialogs oder Menüs. So darf es „OK“ in jedem Dialog geben, obwohl Konstanten im ganzen Programm gelten.':
+        'When an object gets a name for the first time, it begins with the first characters of the name of its dialog or menu. So there can be an “OK” in every dialog, although constants are valid in the whole program.',
+    'Vorsilbe voranstellen': 'Put a prefix before names',
+    'Zeichen vom Namen des Dialogs': 'Characters of the name of the dialog',
+    'Trennzeichen': 'Separator',
+    'Beispiel': 'Example',
     'Von Hand: der Reihe nach anklicken': 'By hand: click one after the other',
     'Von Hand sortieren lassen sich mehrere Objekte im selben Kasten': 'Several objects in the same box can be sorted by hand',
     'Objekte der Reihe nach anklicken: {n} von {all}. Noch einmal klicken oder Rücktaste nimmt zurück, Eingabetaste übernimmt (der Rest bleibt dahinter), Esc bricht ab.':

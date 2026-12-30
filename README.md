@@ -263,6 +263,9 @@ are named after the object showing them. Letters, digits and `_` are allowed; ho
 file: 8 characters in DEF, RSD and DFN, 16 in HRD, 32 in RSO. New and changed names go into the existing name files
 when saving; if there is none (or only an RSM file), an HRD file is created.
 
+“Edit → Prefix for names …” puts the beginning of the name of the dialog before the names of its objects, such as `SET_OK` in
+`SETTINGS`. It is already in the field when an object without a name gets one; names that exist stay as they are.
+
 “File → Write constants” writes the numbers of everything that has a name, for
 
 | Language | File | How to use it |
@@ -316,7 +319,8 @@ A click with the right mouse button in the test mode shows the bubble. The binar
 
 Ctrl+F opens the search below the editors. It covers texts, templates, names, comments and help texts of the whole resource,
 including unsaved ones; `T3`, `T3.O14` and `S5` jump to the tree, object or string with that number. Return and the arrow keys go from hit
-to hit, and the editor shows the object.
+to hit, and the editor shows the object. With “Wildcards”, `*` stands for any characters, `?` for one and `[a-z]` for one of these; the whole
+text is compared then, and nothing can be replaced.
 
 All checked texts are replaced; names, comments and help texts are left alone. Menus adjust to the new lengths, and underlined keys are kept.
 Whatever would destroy an alert or a template is left out and reported. “Take back replacement” undoes the last

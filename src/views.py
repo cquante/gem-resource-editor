@@ -6,8 +6,8 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QRect, QRectF, QRegularExpression, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QPainter, QRegularExpressionValidator
-from PyQt6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListView,
-                             QListWidget, QListWidgetItem, QPushButton, QSizePolicy, QSplitter, QStackedWidget,
+from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
+                             QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem, QPushButton, QSizePolicy, QSpinBox, QSplitter, QStackedWidget,
                              QStyledItemDelegate, QTableWidget, QTableWidgetItem, QToolTip, QTreeWidget, QVBoxLayout, QWidget)
 
 import filemap
@@ -372,12 +372,80 @@ class NameEdit(QLineEdit):
         super().__init__(parent)
         self.setValidator(QRegularExpressionValidator(QRegularExpression(f'({header.NAME})?'), self))
         self.setPlaceholderText(tr('kein Name'))
+        self.prefix = ''                                       # put into the empty field when one goes there
+        self._put = False                                      # has it been?
+
+    def start(self):
+        self.setFocus()
+        if self.text() != self.prefix:
+            self.selectAll()
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        if self.prefix and not self.text():
+            self.setText(self.prefix)
+            self._put = True
+
+    def focusOutEvent(self, event):
+        if self._put and self.text() == self.prefix:           # nothing came after it
+            self.clear()
+            self.textEdited.emit('')
+        super().focusOutEvent(event)
 
     def show_name(self, name: str, limit: int):
+        if not name and self.prefix and self.hasFocus() and self.text() == self.prefix:
+            return
         self.setMaxLength(max(limit, len(name)))
         self.setToolTip(tr('Buchstaben, Ziffern und _, höchstens {n} Zeichen', n=limit))
         if self.text() != name:
             self.setText(name)
+            self._put = False
+
+
+class PrefixDialog(QDialog):
+    """How the names of new objects begin. name: of the tree shown as an example."""
+
+    def __init__(self, count: int, between: str, name: str, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr('Vorsilbe für Namen'))
+        self.name = name or 'SETTINGS'
+        lay = QVBoxLayout(self)
+        about = QLabel(tr('Bekommt ein Objekt zum ersten Mal einen Namen, beginnt er mit den ersten Zeichen des Namens seines Dialogs oder '
+                          'Menüs. So darf es „OK“ in jedem Dialog geben, obwohl Konstanten im ganzen Programm gelten.'))
+        about.setWordWrap(True)
+        lay.addWidget(about)
+        self.on = QCheckBox(tr('Vorsilbe voranstellen'))
+        self.on.setChecked(count > 0)
+        lay.addWidget(self.on)
+        form = QFormLayout()
+        lay.addLayout(form)
+        self.count = QSpinBox()
+        self.count.setRange(1, 16)
+        self.count.setValue(count or 3)
+        self.between = QLineEdit(between)
+        self.between.setMaxLength(3)
+        self.between.setValidator(QRegularExpressionValidator(QRegularExpression('[A-Za-z0-9_]*'), self))
+        self.example = QLabel()
+        form.addRow(tr('Zeichen vom Namen des Dialogs'), self.count)
+        form.addRow(tr('Trennzeichen'), self.between)
+        form.addRow(tr('Beispiel'), self.example)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        lay.addWidget(buttons)
+        self.on.toggled.connect(self._show)
+        self.count.valueChanged.connect(self._show)
+        self.between.textChanged.connect(self._show)
+        self._show()
+
+    def _show(self):
+        for w in (self.count, self.between):
+            w.setEnabled(self.on.isChecked())
+        self.example.setText(f'{self.name} → {header.prefix(self.name, *self.values())}OK')
+
+    def values(self) -> tuple[int, str]:
+        """Number of characters, 0 for none, and what comes after them."""
+        return self.count.value() if self.on.isChecked() else 0, self.between.text()
 
 
 class NameDelegate(QStyledItemDelegate):

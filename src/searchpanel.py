@@ -35,14 +35,17 @@ class SearchPanel(QWidget):
         self.what.setPlaceholderText(tr('Text oder Name; auch T3 (Baum), T3.O14 (Objekt), S5 (String)'))
         self.what.textChanged.connect(lambda _: self._later())
         self.what.installEventFilter(self)
-        self.case, self.word, self.names = (QCheckBox(tr(t)) for t in ('Groß/klein beachten', 'Ganze Wörter', 'Namen, Kommentare, Hilfetexte'))
+        self.case, self.word, self.wild, self.names = (QCheckBox(tr(t)) for t in ('Groß/klein beachten', 'Ganze Wörter', 'Platzhalter',
+                                                                                  'Namen, Kommentare, Hilfetexte'))
+        self.wild.setToolTip(tr('* beliebig viele Zeichen, ? genau eines, [a-z] eines davon; verglichen wird der ganze Text, '
+                                'also *text* für „enthält“. Damit lässt sich nur suchen, nicht ersetzen.'))
         self.names.setChecked(True)
-        for box in (self.case, self.word, self.names):
+        for box in (self.case, self.word, self.wild, self.names):
             box.toggled.connect(lambda _: self.refresh())
         self.button = QPushButton(tr('Ersetzen'))
         self.button.clicked.connect(lambda: self.replace())
         boxes = QHBoxLayout()
-        for w in (self.case, self.word, self.names):
+        for w in (self.case, self.word, self.wild, self.names):
             boxes.addWidget(w)
         self.found = QLabel()
         boxes.addWidget(self.found)
@@ -84,7 +87,7 @@ class SearchPanel(QWidget):
         self.refresh()
 
     def query(self) -> search.Query:
-        return search.Query(self.what.text(), self.case.isChecked(), self.word.isChecked(), self.names.isChecked())
+        return search.Query(self.what.text(), self.case.isChecked(), self.word.isChecked(), self.names.isChecked(), self.wild.isChecked())
 
     def start(self):
         self.what.setFocus()
@@ -124,6 +127,8 @@ class SearchPanel(QWidget):
     def refresh(self):
         self._timer.stop()
         self.stale = False
+        self.word.setEnabled(not self.wild.isChecked())
+        self.new.setEnabled(not self.wild.isChecked())
         self.hits = search.find(self.doc, self.query()) if self.doc is not None else []
         more = len(self.hits) > search.MAX_HITS
         del self.hits[search.MAX_HITS:]
@@ -138,7 +143,7 @@ class SearchPanel(QWidget):
             it.setToolTip(2, h.text)
             if h.what in ('text', 'template'):
                 it.setFont(2, font)
-            if h.holder is not None:
+            if h.holder is not None and not self.wild.isChecked():
                 it.setCheckState(0, Qt.CheckState.Unchecked if h.source in self._off else Qt.CheckState.Checked)
                 it.setToolTip(0, tr('Nur Angehaktes wird ersetzt'))
             items.append(it)
@@ -151,7 +156,7 @@ class SearchPanel(QWidget):
         self._count()
 
     def _checked(self) -> list[search.Hit]:
-        return [h for h in self.hits if h.holder is not None and h.source not in self._off]
+        return [] if self.wild.isChecked() else [h for h in self.hits if h.holder is not None and h.source not in self._off]
 
     def _count(self):
         n = len({h.source for h in self._checked()})
@@ -161,7 +166,7 @@ class SearchPanel(QWidget):
 
     def _toggled(self, it: QTreeWidgetItem, column: int):
         h = it.data(0, KEY)
-        if column or h is None or h.holder is None:
+        if column or h is None or h.holder is None or self.wild.isChecked():
             return
         (self._off.discard if it.checkState(0) == Qt.CheckState.Checked else self._off.add)(h.source)
         self.list.blockSignals(True)

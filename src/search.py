@@ -9,6 +9,7 @@ found as “Abbruch”, and the key survives replacing.
 
 from __future__ import annotations
 
+import fnmatch
 import re
 from dataclasses import dataclass, replace
 
@@ -32,8 +33,14 @@ class Query:
     case: bool = False
     word: bool = False
     names: bool = True
+    wild: bool = False                 # * any characters, ? one, [a-z] one of these; for the whole text, blanks around it aside
+
+    def fits(self, text: str) -> bool:
+        return bool(self.pattern().match(text.strip()) if self.wild else self.pattern().search(text))
 
     def pattern(self) -> re.Pattern:
+        if self.wild:
+            return re.compile(fnmatch.translate(self.text.strip()), 0 if self.case else re.I)
         p = re.escape(self.text)
         if self.word:
             p = (r'(?<!\w)' if self.text[:1].isalnum() else '') + p + (r'(?!\w)' if self.text[-1:].isalnum() else '')
@@ -68,7 +75,7 @@ def find(doc: Document, query: Query) -> list[Hit]:
     out: list[Hit] = []
     if not query.text:
         return out
-    fits = query.pattern().search
+    fits = query.fits
     place = _PLACE.fullmatch(query.text.strip())
 
     def note(el, obj, what: str, text: str, holder=None):

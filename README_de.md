@@ -275,6 +275,9 @@ heißen wie das Objekt, das sie zeigt. Erlaubt sind Buchstaben, Ziffern und `_`;
 Namensdatei ab: 8 Zeichen in DEF, RSD und DFN, 16 in HRD, 32 in RSO. Neue und geänderte Namen kommen beim Speichern in
 die vorhandenen Namensdateien; gibt es keine (oder nur eine RSM-Datei), entsteht eine HRD-Datei.
 
+„Bearbeiten → Vorsilbe für Namen …“ stellt den Anfang des Dialognamens vor die Namen der Objekte, etwa `SET_OK` in `SETTINGS`. Sie
+steht schon im Feld, wenn ein Objekt ohne Namen einen bekommt; vorhandene Namen bleiben, wie sie sind.
+
 „Datei → Konstanten schreiben“ schreibt die Nummern von allem, was einen Namen hat, für
 
 | Sprache | Datei | Verwendung |
@@ -328,7 +331,8 @@ Ein Klick mit der rechten Maustaste im Testmodus zeigt die Sprechblase. Die bin�
 
 Strg+F öffnet die Suche unter den Editoren. Sie durchsucht Texte, Schablonen, Namen, Kommentare und Hilfetexte der ganzen Resource,
 auch noch nicht gespeicherte; `T3`, `T3.O14` und `S5` springen zu Baum, Objekt oder String mit dieser Nummer. Eingabetaste und
-Pfeiltasten gehen von Treffer zu Treffer, der Editor zeigt jeweils das Objekt.
+Pfeiltasten gehen von Treffer zu Treffer, der Editor zeigt jeweils das Objekt. Mit „Platzhalter“ steht `*` für beliebige Zeichen, `?` für eines
+und `[a-z]` für eines davon; verglichen wird dann der ganze Text, und ersetzen lässt sich nichts.
 
 Ersetzt wird in allen angehakten Texten; Namen, Kommentare und Hilfetexte bleiben unberührt. Menüs passen sich den neuen Längen an, unterstrichene
 Tasten bleiben erhalten. Was einen Alert oder eine Schablone zerstören würde, wird ausgelassen und gemeldet.

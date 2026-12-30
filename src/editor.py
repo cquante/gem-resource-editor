@@ -52,10 +52,10 @@ from palettes import PALETTES
 from searchpanel import SearchPanel
 from texteditors import EDITORS, TextEditor
 from translationdialog import LanguagesDialog, TranslationDialog
-from views import KEY, CategoryView, ElementTree, ErrorView, FileOverview, GoneView, NameDelegate
+from views import KEY, CategoryView, ElementTree, ErrorView, FileOverview, GoneView, NameDelegate, PrefixDialog
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.43'
+VERSION = '0.44'
 THREED = (('emutos', N_('Wie EmuTOS')), ('tos4', N_('Wie TOS 4.02 bis 4.04 (Falcon)')), ('', N_('Ohne, wie bis TOS 4.01')))
 TABLE_FILES = N_('Tabellen (*.csv *.CSV *.tsv *.txt);;Alle Dateien (*)')
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
@@ -79,6 +79,8 @@ class MainWindow(QMainWindow):
         self.loose: tuple | None = None             # tab that the next click may replace
         self.palette_key = self._setting('palette', PALETTES, 'tt')
         self.screen_key = self._setting('screen', objdraw.SCREEN_MODES, 'vga16')
+        count, _, between = self.settings.value('prefix', '0 _', type=str).partition(' ')
+        ObjectEditor.prefix = int(count) if count.isdigit() else 0, between
         self._stepping, self._followed = False, None             # see _whole_file()
         self.threed = self.settings.value('threed', 'emutos', type=str)
         self.threed = {'false': '', '': '', 'tos4': 'tos4'}.get(self.threed, 'emutos')         # up to 0.36 it was on or off
@@ -267,6 +269,7 @@ class MainWindow(QMainWindow):
                 self.new_menu.addAction(tr(text), lambda k=kind: self.create(k))
         self.a_search = act(m, 'edit-find', N_('Suchen und ersetzen …'), self.start_search, QKeySequence.StandardKey.Find)
         self.a_rename = act(m, '', N_('Umbenennen'), self.rename_current, 'F2')
+        self.a_prefix = act(m, '', N_('Vorsilbe für Namen …'), self.choose_prefix)
         self.a_note = act(m, '', N_('Kommentieren'), self.comment_current, 'Shift+F2')
         self.a_help = act(m, '', N_('Hilfetext für BubbleGEM'), self.help_current, 'Ctrl+F2')
         self.a_clip_copy = act(m, 'edit-copy', N_('Element kopieren'), self.copy_to_clipboard, 'Ctrl+Shift+C')
@@ -1157,10 +1160,18 @@ class MainWindow(QMainWindow):
         w = self.tabs.currentWidget()
         if isinstance(w, ObjectEditor) and not self.tree.hasFocus():
             self.dock_actions['props'].setChecked(True)
-            w.name.setFocus()
-            w.name.selectAll()
+            w.name.start()
         else:
             self.rename_element(self.current_element())
+
+    def choose_prefix(self):
+        w = self.tabs.currentWidget()
+        dialog = PrefixDialog(*ObjectEditor.prefix, w.element.name if isinstance(w, ObjectEditor) else '', self)
+        if dialog.exec():
+            ObjectEditor.prefix = dialog.values()
+            self.settings.setValue('prefix', f'{ObjectEditor.prefix[0]} {ObjectEditor.prefix[1]}')
+            if isinstance(w, ObjectEditor):
+                w.reload()
 
     def rename_element(self, el):
         if el is None or el.gone or el.state is None:

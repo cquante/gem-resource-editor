@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboB
 import clip
 import dialogs
 import extobj
+import header
 import objdraw
 import objinfo
 import palettes
@@ -497,6 +498,7 @@ class ObjectEditor(QWidget):
     pictures_wanted = pyqtSignal()        # Ctrl+V, but the clipboard holds no objects
 
     sort_numbers = True                                        # the same in all tabs
+    prefix = (0, '_')                                          # see header.prefix()
 
     def __init__(self, doc: Document, element: TreeElement, screen):
         """screen: function returning (screen mode, palette, 3D objects)."""
@@ -1159,6 +1161,7 @@ class ObjectEditor(QWidget):
 
     def _fill_panel(self, o: rsc.Object, s: ObjState):
         self.panel_title.setText(f'<b>{tr("Objekt {n}", n=s.obj)}</b>' + (f' · {s.name}' if s.name else ''))
+        self.name.prefix = header.prefix(self.element.name, *ObjectEditor.prefix)
         self.name.show_name(s.name, self.doc.name_limit)
         group = retype.choices(s) if self.element.kind != 'menu' else next((g for g in retype.SAME if s.type in g), (s.type,))
         self.type_box.clear()

@@ -87,6 +87,11 @@ def _remark(text: str) -> str:
     return re.sub(r'[^A-Za-z0-9_ .,:;+=<>"\'()\[\]/&%#!?-]', '?', text)
 
 
+def prefix(name: str, count: int, between: str) -> str:
+    """What the names of the objects in a tree of this name begin with; empty without a name."""
+    return name[:count].rstrip('_') + between if name and count else ''
+
+
 def name_from(text: str, limit: int) -> str:
     """A name for constants made from any text, such as a file name; empty if nothing usable is left."""
     text = unicodedata.normalize('NFKD', unicodedata.normalize('NFC', text).translate(UMLAUTS))
