@@ -141,6 +141,10 @@ class Trial:
     def shortcut(self, char: bytes) -> Result | None:
         """A letter or digit together with Alternate."""
 
+    def has(self, special: str) -> bool:
+        """Is there a button for the key 'undo' or 'help'?"""
+        return False
+
     def key(self, key: bytes | str) -> Result | None:
         """A character, or the name of a key: return, tab, up, down, left, right, backspace, delete, escape."""
 
@@ -245,6 +249,8 @@ class Form(Trial):
             if n:
                 self.objs[n].state |= SELECTED
                 return self._end(self.objs[n])
+        elif key in ('undo', 'help'):
+            return self._operate(lambda look: look.special == key)
         elif key in ('up', 'down', 'tab'):
             self._enter(self._next(self.edit, -1 if key == 'up' else 1))
         elif self.edit and self.objs[self.edit].ted is not None:
@@ -255,9 +261,15 @@ class Form(Trial):
 
     def shortcut(self, char: bytes) -> Result | None:
         """Alternate and a character, as handled by MagiC and the libraries for extended objects."""
+        return self._operate(lambda look: look.key == char)
+
+    def has(self, special):
+        return any(ob.look is not None and ob.look.special == special for ob in self.objs.values())
+
+    def _operate(self, wanted) -> Result | None:
         self._resume()
         for ob in self.objs.values():
-            if (ob.look is not None and ob.look.key == char and not ob.flags & HIDETREE and not ob.state & DISABLED
+            if (ob.look is not None and wanted(ob.look) and not ob.flags & HIDETREE and not ob.state & DISABLED
                     and ob.flags & (SELECTABLE | TOUCHEXIT)):
                 result = self._down(ob)
                 if self.watched is not None:
@@ -481,8 +493,11 @@ class TrialView(RenderedView):
     def focusNextPrevChild(self, forward: bool) -> bool:
         return False                                           # Tab belongs to the dialog
 
-    @staticmethod
-    def _key(event) -> bytes | str | None:
+    def _key(self, event) -> bytes | str | None:
+        special = ('help' if event.key() in (Qt.Key.Key_F1, Qt.Key.Key_Help) else
+                   'undo' if event.key() == Qt.Key.Key_Undo or event.matches(QKeySequence.StandardKey.Undo) else None)
+        if special and self.trial is not None and self.trial.has(special):
+            return special
         if event.key() in KEYS:
             plain = Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.KeypadModifier
             return None if event.modifiers() & ~plain else KEYS[event.key()]

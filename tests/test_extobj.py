@@ -44,6 +44,14 @@ class Recognize(unittest.TestCase):
         self.assertTrue(look(BUTTON, 18, 1, 0x8040, b'x').magic)                     # both: MagiC counts
 
 
+    def test_undo_and_help(self):
+        special = lambda typ, ext, flags, text=b'x': (lambda s: s and (s.kind, s.special))(look(typ, ext, flags, 0, text))
+        self.assertEqual([special(BUTTON, 18, 0x805), special(BUTTON, 18, 0x801), special(BUTTON, 31, 5), special(BUTTON, 21, 5), special(22, 21, 5, None)],
+                         [('key', 'undo')] * 3 + [('key', 'help')] * 2)
+        self.assertEqual([special(BUTTON, 18, 5), special(STRING, 18, 0x805), special(BUTTON, 0, 0x805), special(STRING, 21, 5)],
+                         [('key', ''), ('key', ''), None, None])
+
+
 class Make(unittest.TestCase):
     def setUp(self):
         self.doc = Document('x.rsc', create.empty_file())
@@ -55,7 +63,7 @@ class Make(unittest.TestCase):
             self.assertIn(o.type, form.types)
             for typ in form.types:
                 for other in extobj.forms(typ):                                      # any kind turns into any other and back
-                    p = replace(o, type=typ, text=o.text if typ != 27 else None)
+                    p = replace(o, type=typ, text=(o.text or b'Text') if typ not in (22, 27) else None)
                     q = replace(p, **extobj.with_form(p, other))
                     self.assertIs(extobj.form_of(q), other, (form.key, other.key))
                     self.assertNotIn(b'[', q.text or b'' if not other.ext else b'')
@@ -134,6 +142,28 @@ class Use(unittest.TestCase):
         while self.ed.a_up.isEnabled():
             self.ed.shift(-1)
         self.assertNotIn('Gruppenrahmen', self.ed.notes.text())
+
+    def test_undo_and_help_keys(self):
+        def press(key, mod=Qt.KeyboardModifier.NoModifier):
+            e = QKeyEvent(QEvent.Type.ShortcutOverride, key, mod)
+            e.ignore()
+            app.sendEvent(view, e)
+            taken = e.isAccepted()
+            app.sendEvent(view, QKeyEvent(QEvent.Type.KeyPress, key, mod))
+            return taken
+
+        for undo in ('d-undo', 'd-undo31', None):
+            keys = {'undo': self.add(undo), 'help': self.add('d-help')} if undo else {}
+            self.ed.test_button.click()
+            view, results = self.ed.test_view, []
+            view.happened.connect(results.append)
+            self.assertEqual(press(Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier), bool(undo))
+            self.assertEqual(press(Qt.Key.Key_F1), bool(undo))
+            self.assertEqual([(r.kind, r.obj) for r in results], [('exit', n) for n in keys.values()])
+            self.ed.test_button.click()
+            self.ed.select_several(list(keys.values()))
+            if keys:
+                self.ed.delete()
 
     def test_drawing_and_shortcuts(self):
         keys = {key: self.add(key) for key in self.forms}

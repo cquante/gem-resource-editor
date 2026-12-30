@@ -215,7 +215,9 @@ weiter bedienbar. Angelegt werden erweiterte Objekte über das Plus-Menü; recht
 Objekte um. „Ansicht → Erweiterte Objekte“ zeigt zum Vergleich, wie ein einfaches AES den Dialog zeichnet. Andere Nummern
 in `ob_type` gehören dem jeweiligen Programm; sie bleiben erhalten und lassen sich als Zahl ändern.
 
-Im Testmodus löst Alt mit dem unterstrichenen Buchstaben das Objekt aus.
+MyDial kennt außerdem Knöpfe für die Tasten Undo (Typ 18 mit Bit 11 der Flags oder Typ 31) und Help (Typ 21).
+
+Im Testmodus löst Alt mit dem unterstrichenen Buchstaben das Objekt aus, Strg+Z den Undo-Knopf und F1 den Help-Knopf.
 
 ### Ausprobieren
 

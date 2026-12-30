@@ -92,8 +92,10 @@ def new_extended(form: extobj.Form, doc: Document) -> ObjState:
     o = new_object(form.types[0], doc)
     kind = form.key[2:]
     text = {'check': tr('Checkbox'), 'radio': tr('Radioknopf'), 'group': f' {tr("Gruppe")} ', 'head': tr('Überschrift'),
-            'key': tr('Knopf'), 'text': tr('Neuer Text')}.get(kind)
+            'key': tr('Knopf'), 'undo': tr('Abbruch'), 'undo31': tr('Abbruch'), 'text': tr('Neuer Text')}.get(kind)
     w, h = form.size
+    if kind == 'help':                                         # as usual: small letters in a box with outline and shadow
+        o = replace(o, state=objdraw.OUTLINED | objdraw.SHADOWED, ref=doc.new_ted(replace(o.ref.state, text=b'HELP', font=objdraw.SMALL, just=objdraw.TE_CNTR, thickness=-1, txtlen=5)))
     if text is not None:
         o = replace(o, text=rsc.from_edit(text))
         w = w or len(text) + (3 if kind in ('check', 'radio') else 0)

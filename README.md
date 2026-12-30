@@ -209,7 +209,9 @@ works. Extended objects are added with the plus menu; “Kind” and “Key” o
 Extended objects” shows, for comparison, how a plain AES draws the dialog. Other numbers in `ob_type` belong to the
 program in question; they are kept and can be changed as a number.
 
-In the test mode, Alt with the underlined letter triggers the object.
+MyDial also has buttons for the keys Undo (type 18 with bit 11 of the flags, or type 31) and Help (type 21).
+
+In the test mode, Alt with the underlined letter triggers the object, Ctrl+Z the Undo button and F1 the Help button.
 
 ### Trying it out
 

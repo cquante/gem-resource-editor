@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Christian Quante
 """
 Extended objects: checkboxes, round radio buttons, group frames, headlines and buttons with a
-shortcut. Two conventions are in use, both invisible to a plain AES, which draws a normal button:
+shortcut or for the keys Undo and Help. Two conventions are in use, both invisible to a plain AES, which draws a normal button:
 
   MagiC   ob_state: WHITEBAK, and in the high byte the kind and the position of the underlined
           character. MagiC and XaAES draw these objects themselves, cflib does so elsewhere.
@@ -23,8 +23,8 @@ from i18n import N_
 STYLES = (('all', N_('MagiC und MyDial')), ('magic', N_('nur MagiC')), ('', N_('wie ein einfaches AES')))
 
 WHITEBAK, CHECKED, SHADOWED = 0x40, 0x04, 0x20
-SELECTABLE, EXIT, RBUTTON, TOUCHEXIT = 0x01, 0x04, 0x10, 0x40
-IBOX, BUTTON, BOXCHAR, STRING, TITLE = 25, 26, 27, 28, 32
+SELECTABLE, DEFAULT, EXIT, RBUTTON, TOUCHEXIT, FLAG11 = 0x01, 0x02, 0x04, 0x10, 0x40, 0x0800
+BOXTEXT, IBOX, BUTTON, BOXCHAR, STRING, TITLE = 22, 25, 26, 27, 28, 32
 LAST = 15                              # MagiC: last position that can be underlined
 
 
@@ -34,6 +34,7 @@ class Look:
     text: bytes = b''                  # as shown
     under: int | None = None           # position of the underlined character
     magic: bool = False
+    special: str = ''                  # 'undo' | 'help': the key that operates it, too
 
     @property
     def key(self) -> bytes:
@@ -54,12 +55,15 @@ def look(typ: int, ext: int, flags: int, state: int, text: bytes | None, style: 
     if style != 'all':
         return None
     kind = {(IBOX, 17): 'corner', (BOXCHAR, 22): 'circle', (BUTTON, 19): 'headline', (STRING, 19): 'headline', (BUTTON, 20): 'group',
-            (BUTTON, 31): 'key', (STRING, 18): 'radio' if flags & RBUTTON and not flags & EXIT else 'key',
-            (BUTTON, 18): 'key' if flags & EXIT else 'radio' if flags & RBUTTON else 'check'}.get((typ, ext))
+            (BUTTON, 31): 'key', (BUTTON, 21): 'key', (BOXTEXT, 21): 'key', (STRING, 18): 'radio' if flags & RBUTTON and not flags & EXIT else 'key',
+            (BUTTON, 18): 'key' if flags & (EXIT | FLAG11) else 'radio' if flags & RBUTTON else 'check'}.get((typ, ext))
     if kind is None:
         return None
+    special = 'help' if ext == 21 else 'undo' if typ == BUTTON and (ext == 31 or ext == 18 and flags & FLAG11) else ''
     at = text.find(b'[')
-    return Look(kind, text, None) if at < 0 or at + 1 >= len(text) else Look(kind, text[:at] + text[at + 1:], at)
+    if at < 0 or at + 1 >= len(text):
+        return Look(kind, text, None, special=special)
+    return Look(kind, text[:at] + text[at + 1:], at, special=special)
 
 
 _SHORTCUT = re.compile(rb'(.*[^ ])( +)([\^\x01\x07][^ ]{1,5})|(.*[^ ])(  +)([^ ]{1,5})', re.S)
@@ -92,7 +96,7 @@ class Form:
     size: tuple[int, int] = (0, 0)     # of a new object, as stored; width 0: from the text
 
 
-NORMAL = Form('', N_('normal'), (IBOX, BUTTON, BOXCHAR, STRING, TITLE))
+NORMAL = Form('', N_('normal'), (BOXTEXT, IBOX, BUTTON, BOXCHAR, STRING, TITLE))
 FORMS = (
     Form('m-key', N_('Knopf mit Taste (MagiC)'), (BUTTON,), high=0, on=SELECTABLE, size=(10, 0x0001)),
     Form('m-check', N_('Checkbox (MagiC)'), (BUTTON,), high=0x80, on=SELECTABLE, off=RBUTTON, size=(0, 0x0101)),
@@ -103,6 +107,9 @@ FORMS = (
     Form('d-key', N_('Knopf mit Taste (MyDial)'), (BUTTON,), 18, on=SELECTABLE | EXIT, off=RBUTTON, size=(10, 1)),
     Form('d-check', N_('Checkbox (MyDial)'), (BUTTON,), 18, on=SELECTABLE, off=RBUTTON | EXIT, size=(0, 1)),
     Form('d-radio', N_('Radioknopf (MyDial)'), (BUTTON, STRING), 18, on=SELECTABLE | RBUTTON, off=EXIT, size=(0, 1)),
+    Form('d-undo', N_('Undo-Knopf (MyDial)'), (BUTTON,), 18, on=SELECTABLE | EXIT | FLAG11, off=RBUTTON, size=(10, 1)),
+    Form('d-undo31', N_('Undo-Knopf, Typ 31 (MyDial)'), (BUTTON,), 31, on=SELECTABLE | EXIT, off=RBUTTON | DEFAULT, size=(10, 1)),
+    Form('d-help', N_('Help-Knopf (MyDial)'), (BOXTEXT, BUTTON), 21, on=SELECTABLE | EXIT, off=RBUTTON, size=(8, 1)),
     Form('d-group', N_('Gruppenrahmen (MyDial)'), (BUTTON,), 20, off=SELECTABLE | RBUTTON | EXIT, size=(20, 5)),
     Form('d-head', N_('Überschrift (MyDial)'), (STRING, BUTTON), 19, off=SELECTABLE | RBUTTON | EXIT, size=(20, 1)),
     Form('d-text', N_('Text mit Taste (MyDial)'), (STRING,), 18, off=RBUTTON, size=(0, 1)),
@@ -121,6 +128,9 @@ def form_of(o) -> Form | None:
     seen = look(o.type, o.ext_type, o.flags, o.state, o.text)
     if seen is None:
         return NORMAL if not o.ext_type and not o.state >> 8 else None
+    if seen.special:
+        key = 'd-help' if seen.special == 'help' else 'd-undo31' if o.ext_type == 31 else 'd-undo'
+        return next(f for f in FORMS if f.key == key)
     kind = 'text' if seen.kind == 'key' and o.type != BUTTON else _KINDS[seen.kind]
     return next((f for f in FORMS if f.key == ('m-' if seen.magic else 'd-') + kind and o.type in f.types and f.ext in (0, o.ext_type)), None)
 
@@ -147,7 +157,7 @@ def with_form(o, form: Form) -> dict:
     text, at = (seen.text, seen.under) if seen else (o.text, None)
     if form.key in ('m-key', 'm-text') and at is None and text:
         at = next((i for i, c in enumerate(text) if c > 0x20), 0)
-    out = dict(ext_type=form.ext, flags=o.flags & ~form.off | form.on, **_marked(o, form, text, at))
+    out = dict(ext_type=form.ext, flags=o.flags & ~form.off & ~(FLAG11 if seen and seen.special == 'undo' else 0) | form.on, **_marked(o, form, text, at))
     if form.key == 'd-corner':
         out['state'] |= 0x12                                   # OUTLINED, CROSSED: a crossed box where nobody knows it
     return out
