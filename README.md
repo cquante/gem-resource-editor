@@ -188,6 +188,10 @@ themselves, or everything in the selected box. They also get new numbers in this
 fields by number; “Change numbers, too” switches this off. Nothing changes on the screen, as objects that overlap keep their order.
 Constants written by the editor and name files follow when saving, but the program has to be compiled again.
 
+“Hide” (Ctrl+H, eye button) leaves the selected objects out of the drawing to get at those below them, for example in dialogs
+with several layers in the same place. They are gray in the list and still in the file; Ctrl+Shift+H shows all of them again.
+“Show objects with HIDETREE” draws those the program shows only later, without changing the flag. Neither affects the test mode.
+
 “Add → Blocks” puts several objects that belong together below the contents of the dialog, such as OK and Cancel or a
 list with scroll bar; the dialog grows if necessary. In menus, “Align keys” lines up all keys at the right edge and widens
 boxes that are too narrow for that. A key is what follows `^`, the arrow for Shift or the character for Alternate, or

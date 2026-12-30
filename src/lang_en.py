@@ -1102,4 +1102,10 @@ EN = {
     'Die Objekte stehen schon in dieser Reihenfolge': 'The objects are in this order already',
     'Sortiert, {n} Objekte haben eine neue Nummer': 'Sorted, {n} objects have a new number',
     'Sortiert, alle Nummern sind geblieben': 'Sorted, all numbers are unchanged',
+    'Sichtbarkeit im Editor': 'Visibility in the editor',
+    'Ausblenden': 'Hide',
+    'Alle wieder einblenden': 'Show all again',
+    'Objekte mit HIDETREE zeigen': 'Show objects with HIDETREE',
+    '{n} Objekte sind im Editor ausgeblendet': '{n} objects are hidden in the editor',
+    'Objekte im Editor ausblenden oder zeigen; die Datei ändert sich nicht': 'Hide or show objects in the editor; the file does not change',
 }

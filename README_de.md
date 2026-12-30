@@ -195,6 +195,11 @@ der Nummer durch die Eingabefelder; „Nummern mitändern“ schaltet das ab. Au
 sich überlappen, ihre Reihenfolge behalten. Vom Editor geschriebene Konstanten und Namensdateien ziehen beim Speichern mit, das
 Programm muss aber neu übersetzt werden.
 
+„Ausblenden“ (Strg+H, Knopf mit dem Auge) lässt die gewählten Objekte in der Zeichnung weg, um an die darunter zu kommen, etwa
+in Dialogen mit mehreren Ebenen an derselben Stelle. In der Liste sind sie grau, in der Datei bleiben sie; Strg+Umschalt+H blendet
+alle wieder ein. „Objekte mit HIDETREE zeigen“ zeichnet auch, was erst das Programm sichtbar macht, ohne das Flag zu ändern. Für den
+Testmodus gilt beides nicht.
+
 „Hinzufügen → Bausteine“ setzt mehrere zusammengehörige Objekte auf einmal unter den Inhalt des Dialogs, etwa OK und
 Abbruch oder eine Liste mit Rollbalken; der Dialog wächst bei Bedarf. In Menüs setzt „Tastenkürzel ausrichten“ alle
 Kürzel rechtsbündig untereinander und verbreitert Kästen, die dafür zu schmal sind. Als Kürzel gilt, was nach `^`, dem

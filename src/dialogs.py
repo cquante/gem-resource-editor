@@ -80,6 +80,19 @@ def _extent(ob: Obj, ax: int, ay: int) -> list[Box]:
     return boxes
 
 
+def seen(tree: Tree, hidden: set[int], all_shown: bool) -> Tree:
+    """
+    The tree as the editor is to show it, a copy with other flags. hidden: numbers of objects to leave out;
+    all_shown: draw those with HIDETREE, too.
+    """
+    if tree.root is None or not hidden and not all_shown:
+        return tree
+    new = {id(o): replace(o, flags=(o.flags & ~HIDETREE if all_shown else o.flags) | (HIDETREE if o.obj in hidden else 0)) for o in tree.objects}
+    for o in new.values():
+        o.children = [new.get(id(c), c) for c in o.children]
+    return replace(tree, root=new.get(id(tree.root), tree.root), objects=list(new.values()))
+
+
 def reach(o: Object, mode: ScreenMode) -> list[Box]:
     """What an object and everything in it, hidden or not, really cover; positions relative to its box."""
     out, todo = [], [(o, 0, 0, 1)]

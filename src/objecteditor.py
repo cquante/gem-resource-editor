@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from PyQt6.QtCore import QItemSelectionModel, QModelIndex, QPoint, QRect, Qt, pyqtSignal
-from PyQt6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPen
+from PyQt6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPalette, QPen
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
                              QMenu, QPushButton, QScrollArea, QSpinBox, QSplitter, QStackedWidget, QToolButton, QTreeWidget,
                              QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetAction)
@@ -443,6 +443,7 @@ class ObjectEditor(QWidget):
         """screen: function returning (screen mode, palette, 3D objects)."""
         super().__init__()
         self.doc, self.element, self.screen = doc, element, screen
+        self._hidden: list[Source] = []                        # left out in the drawing, only here
         self.current: int | None = None              # object number in the tree
         self._loading = False
         self._known: tuple[bytes, list[Source]] = b'', []          # what was copied here, and its objects in this tree
@@ -585,6 +586,13 @@ class ObjectEditor(QWidget):
         self.a_numbers.setCheckable(True)
         self.a_numbers.toggled.connect(lambda on: setattr(ObjectEditor, 'sort_numbers', on))
         self.sort_menu.aboutToShow.connect(lambda: self.a_numbers.setChecked(ObjectEditor.sort_numbers))
+        self.view_menu = QMenu(tr('Sichtbarkeit im Editor'), self)
+        self.a_hide = action('view-hidden', tr('Ausblenden'), 'Ctrl+H', self.hide_selected)
+        self.a_unhide = action('view-visible', tr('Alle wieder einblenden'), 'Ctrl+Shift+H', self.unhide)
+        self.a_flagged = QAction(tr('Objekte mit HIDETREE zeigen'), self)
+        self.a_flagged.setCheckable(True)
+        self.a_flagged.toggled.connect(lambda _: self.reload())
+        self.view_menu.addActions([self.a_hide, self.a_unhide, self.a_flagged])
         self.a_fit = QAction(tr('Größe an das Bild anpassen'), self)
         self.a_fit.triggered.connect(self.fit_to_image)
         self.a_order = QAction(tr('Nach Baumreihenfolge neu nummerieren'), self)
@@ -618,6 +626,10 @@ class ObjectEditor(QWidget):
             b = QToolButton()
             b.setDefaultAction(self.a_keys)
             bar.addWidget(b)
+        self.view_button = QToolButton()
+        self.view_button.setMenu(self.view_menu)
+        self.view_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        bar.addWidget(self.view_button)
         bar.addSpacing(8)
 
     def refresh_icons(self):
@@ -625,6 +637,7 @@ class ObjectEditor(QWidget):
         self.add_button.setIcon(theme.icon('list-add'))
         self.align_button.setIcon(theme.icon('align-horizontal-left'))
         self.sort_button.setIcon(theme.icon('view-sort'))
+        self._show_view_button()
         for a, name in self.icons:
             a.setIcon(theme.icon(name))
 
@@ -840,6 +853,7 @@ class ObjectEditor(QWidget):
                 if it.text(col) != text:
                     it.setText(col, text)
             it.setToolTip(0, self.state.get(n).note)
+        self._show_left_out()
         if not getattr(self, '_sized', False):
             self._sized = True
             for c in range(6):
@@ -857,7 +871,7 @@ class ObjectEditor(QWidget):
 
     def draw(self):
         mode, pal, threed = self.screen()
-        lay = dialogs.layout(self.element.tree, mode, self.doc.names)
+        lay = dialogs.layout(dialogs.seen(self.element.tree, self._left_out(), self.a_flagged.isChecked()), mode, self.doc.names)
         if lay is not None:
             self.canvas.show_screen(dialogs.draw(lay, mode, threed), pal, self.zoom_box.currentData())
         self.test_button.setEnabled(lay is not None)
@@ -939,7 +953,46 @@ class ObjectEditor(QWidget):
     def select_siblings(self):
         parent = self.parents.get(self.current, 0)
         if self.state.get(parent) is not None and self.state.get(parent).children:
-            self.select_several(list(self.state.get(parent).children), self.current)
+            gone = self._left_out()                            # nobody wants to delete what they do not see
+            self.select_several([n for n in self.state.get(parent).children if n not in gone] or [self.current], self.current)
+
+    # ------------------------------------------------------------------ Hiding, only in the editor
+
+    def _left_out(self) -> set[int]:
+        """Numbers of the hidden objects, without what is in them."""
+        return {o.obj for o in self.state.objects if any(o.src is s for s in self._hidden)}
+
+    def hide_selected(self):
+        """To get at what lies below; the file does not change."""
+        objs = [n for n in self._topmost(self.selection()) if n]
+        if objs:
+            parent = self.parents[objs[0]]
+            self._hidden += [self.state.get(n).src for n in objs]
+            self.select(parent)
+            self.reload()
+
+    def unhide(self):
+        self._hidden = []
+        self.reload()
+
+    def _show_left_out(self):
+        """Gray in the list, with everything in them."""
+        gone = {c for n in self._left_out() for c in self.state.subtree(n)}
+        gray = self.palette().brush(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text)
+        for n, it in self.nodes.items():
+            f = it.font(0)
+            if f.italic() != (n in gone):
+                f.setItalic(n in gone)
+                it.setFont(0, f)
+                for col in range(self.outline.columnCount()):
+                    it.setForeground(col, gray) if n in gone else it.setData(col, Qt.ItemDataRole.ForegroundRole, None)
+        self._show_view_button()
+
+    def _show_view_button(self):
+        n = len(self._left_out())
+        self.a_unhide.setEnabled(n > 0)
+        self.view_button.setIcon(theme.icon('view-hidden' if n else 'view-visible'))
+        self.view_button.setToolTip(tr('{n} Objekte sind im Editor ausgeblendet', n=n) if n else tr('Objekte im Editor ausblenden oder zeigen; die Datei ändert sich nicht'))
 
     def _banded(self, keys: list[int], extend: bool):
         inside = self._topmost([n for n in map(self._number, keys) if n in self.parents])
@@ -1332,6 +1385,8 @@ class ObjectEditor(QWidget):
         self.add_button.setEnabled(ok)
         self.a_keys.setEnabled(not self.testing and self.menu() is not None)
         self.a_order.setEnabled(ok and self.element.kind != 'menu')
+        self.view_button.setEnabled(not self.testing)
+        self.a_hide.setEnabled(not self.testing and any(several))
         self.sort_button.setEnabled(ok and self.element.kind != 'menu')
         self.sort_menu.setEnabled(self.sort_button.isEnabled())
         taken = self._copied()
@@ -1401,6 +1456,7 @@ class ObjectEditor(QWidget):
             self.a_fit.setEnabled(self._fitted() != self.state)
             m.addAction(self.a_fit)
         m.addSeparator()
+        m.addMenu(self.view_menu)
         if self.element.kind != 'menu':
             m.addMenu(self.sort_menu)
         m.addAction(self.a_keys if self.element.kind == 'menu' else self.a_order)
