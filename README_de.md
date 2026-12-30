@@ -235,6 +235,13 @@ MyDial kennt außerdem Knöpfe für die Tasten Undo (Typ 18 mit Bit 11 der Flags
 
 Im Testmodus löst Alt mit dem unterstrichenen Buchstaben das Objekt aus, Strg+Z den Undo-Knopf und F1 den Help-Knopf.
 
+### 3D-Objekte
+
+„Ansicht → 3D-Objekte“ legt fest, nach wessen Art sie gezeichnet werden. Vorgabe ist das aktuelle EmuTOS. TOS 4.02 bis 4.04 auf dem
+Falcon setzt den Text von Bedienelementen (`FL3DACT`) etwas anders, zeichnet um Hintergründe (`FL3DBAK`) mit `OUTLINED` außen eine
+helle Linie und kennt weder gezeichnete Trennlinien noch unterstrichene Titel. „Ohne“ steht für alle älteren Fassungen; bis TOS 4.01
+bleiben die 3D-Flags ohne Wirkung.
+
 ### Ausprobieren
 
 „Testen“ (F5) in einem Dialog, Menü oder Alert lässt ihn bedienen wie auf dem Atari, ganz ohne Emulator. Knöpfe, Radioknöpfe
@@ -383,7 +390,7 @@ des Editors. Nötig sind ein QEMU mit den Atari-Maschinen (`atari-st`, `atari-tt
 python3 tests/real_aes.py --rom TOS206DE.IMG --pictures unterschiede DATEI.RSC
 ```
 
-Die Maschine richtet sich nach dem ROM, QEMU läuft ohne Fenster und Ton. `run.py` startet diesen Vergleich nicht.
+Die Maschine richtet sich nach dem ROM, QEMU läuft ohne Fenster und Ton. Mit einem ROM von TOS 4 startet stattdessen ein Falcon in Hatari. `run.py` startet diesen Vergleich nicht.
 
 ## Aufbau
 

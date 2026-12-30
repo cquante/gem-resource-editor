@@ -104,6 +104,9 @@ EN = {
         'Menus, dialogs and alerts take the system font, screen width and pixel shape from here;\n'
         'their color depth is chosen in the “Menus”, “Dialogs” and “Alerts” tabs.',
     '3D-Objekte': '3D objects',
+    'Wie EmuTOS': 'As in EmuTOS',
+    'Wie TOS 4.02 bis 4.04 (Falcon)': 'As in TOS 4.02 to 4.04 (Falcon)',
+    'Ohne, wie bis TOS 4.01': 'None, as up to TOS 4.01',
     '3D-Darstellung wie EmuTOS und TOS 4; aus = klassischer Stil von TOS 1 und 2':
         '3D look as in EmuTOS and TOS 4; off = classic style of TOS 1 and 2',
     'Hintergrund': 'Background',

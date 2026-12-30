@@ -4,8 +4,12 @@ import unittest
 
 import common
 import dialogs
+import editor
 import objdraw
 from objdraw import DISABLED, FL3DACT, G_BOXCHAR, G_STRING, SELECTED, Drawer, Obj, Screen
+from PyQt6.QtWidgets import QApplication
+
+app = QApplication.instance() or QApplication([])
 
 
 class Drawing(unittest.TestCase):
@@ -39,19 +43,21 @@ class Drawing(unittest.TestCase):
 
     def test_text_of_3d_objects(self):
         """In indicators the text stays, in activators it is one pixel higher, or one to the right if selected."""
-        def text(flags, state):
-            ink = self.ink(Obj(G_BOXCHAR, 8, 8, 32, 24, flags, state, spec=0x41 << 24 | 0x1100), 12)
+        def text(flags, state, **kw):
+            ink = self.ink(Obj(G_BOXCHAR, 8, 8, 32, 24, flags, state, spec=0x41 << 24 | 0x1100), 12, **kw)
             return min(x for _, x in ink), min(y for y, _ in ink)
         x, y = text(0, 0)
         self.assertEqual(text(FL3DACT, 0), (x, y - 1))
         self.assertEqual(text(FL3DACT, SELECTED), (x + 1, y))
+        self.assertEqual(text(FL3DACT, 0, threed='tos4'), (x - 1, y - 1))
+        self.assertEqual(text(FL3DACT, SELECTED, threed='tos4'), (x, y))
 
     @staticmethod
-    def ink(ob, margin=0):
+    def ink(ob, margin=0, **kw):
         """Rows and columns of the black pixels, without the border."""
         mode = objdraw.SCREEN_MODES['st-high']
         scr = Screen(64, 48, mode)
-        Drawer(mode).draw(scr, ob, ob.x, ob.y)
+        Drawer(mode, **kw).draw(scr, ob, ob.x, ob.y)
         return {(i // 64, i % 64) for i, v in enumerate(scr.px) if v == objdraw.BLACK and ob.x + margin <= i % 64 < ob.x + ob.w - margin
                 and ob.y + (3 if margin else 0) <= i // 64 < ob.y + ob.h - (3 if margin else 0)}
 
@@ -62,6 +68,32 @@ class Drawing(unittest.TestCase):
             ob, x, y = todo.pop()
             yield ob, x, y
             todo += [(c, x + c.x, y + c.y) for c in ob.children]
+
+
+class InMenu(unittest.TestCase):
+    def test_choice(self):
+        w = editor.MainWindow()
+        w.load(common.sample())
+        el = w.doc.of_kind('dialog')[0]
+        old = el.state
+        n = next(o.obj for o in old.objects if o.type == G_BOXCHAR)
+        w.doc.edit(el, old.with_obj(n, flags=old.get(n).flags | FL3DACT))
+        w.open_key((el.kind, el.index))
+        actions = {a.text(): a for m in w.menuBar().actions() for s in m.menu().actions() if s.text() == '3D-Objekte' for a in s.menu().actions()}
+        self.assertEqual([a.isChecked() for a in actions.values()], [True, False, False])
+        pictures = []
+        for a in actions.values():
+            a.trigger()
+            pictures.append(bytes(w.tabs.currentWidget().canvas.image.constBits().asarray(w.tabs.currentWidget().canvas.image.sizeInBytes())))
+            self.assertTrue(w.tabs.currentWidget().canvas.rects)
+        self.assertEqual(len(set(pictures)), 3)
+        for stored, look in (('tos4', 'tos4'), ('', ''), ('false', ''), ('true', 'emutos'), ('emutos', 'emutos')):
+            w.settings.setValue('threed', stored)
+            again = editor.MainWindow()
+            self.assertEqual(again.threed, look)
+            again.close()
+        w.doc = None
+        w.close()
 
 
 if __name__ == '__main__':

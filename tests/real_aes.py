@@ -9,13 +9,15 @@ Has a real AES draw the dialogs and menus of a resource and compares every pixel
 
 Needs a QEMU with the Atari machines (qemu-system-m68k -M help lists atari-st), the mtools and a ROM of TOS 1.04 or later
 or of EmuTOS. It is not among the tests that run.py starts. The machine is chosen by the ROM: Atari ST, STE and Mega STE
-with a monochrome monitor, TT in 640 × 480 with 16 colors. QEMU runs without window and sound.
+with a monochrome monitor, TT in 640 × 480 with 16 colors. QEMU runs without window and sound. For TOS 4, Hatari
+takes the place of QEMU and mtools, as a Falcon in 640 × 480 with 16 colors. TOS 4.00 hangs if a dialog has a G_CICON.
 
-A small program starts from a floppy disk, loads the resource as the editor writes it with rsrc_load(), draws one tree
+A small program starts from a floppy disk or, on the Falcon, from a folder as hard disk, loads the resource as the editor writes it with rsrc_load(), draws one tree
 after the other and writes the screen memory to files. Trees with G_USERDEF are left out, their drawing is up to the
 program, and those with templates of more than 80 characters, for which the buffer of the AES is too small.
 """
 import argparse
+import os
 import shutil
 import struct
 import subprocess
@@ -49,8 +51,9 @@ class Machine:
     mode: str                          # key of SCREEN_MODES
     floppy: int                        # KB
     emutos: bool
-    threed: bool                       # what the AES knows: 3D objects,
-    lines: bool                        # lines as separators and below titles, color icons
+    threed: bool | str = False         # what the AES knows: 3D objects, see Drawer,
+    lines: bool = False                # lines as separators and below titles,
+    icons: bool = False                # color icons
     waits: bool = False                # for a hard disk after the memory test, unless a key is pressed
 
     @property
@@ -64,29 +67,43 @@ def machine_for(rom: bytes) -> Machine:
     version, emutos = int.from_bytes(rom[2:4], 'big'), rom[0x2C:0x30] == b'ETOS'
     if emutos:
         if len(rom) >= 1 << 19:
-            return Machine('atari-tt', None, 'vga16', 1440, True, True, True)
-        return Machine('atari-st', None, 'st-high', 720, True, False, len(rom) >= 1 << 18)              # see TARGET_192 and TARGET_256 in config.h
+            return Machine('atari-tt', None, 'vga16', 1440, True, threed=True, lines=True, icons=True)
+        more = len(rom) >= 1 << 18                             # see TARGET_192 and TARGET_256 in config.h
+        return Machine('atari-st', None, 'st-high', 720, True, lines=more, icons=more)
     if version >= 0x400:
-        sys.exit('TOS 4 läuft nur auf dem Falcon, den es in QEMU nicht gibt.')
+        return Machine('falcon', None, 'vga16', 0, False, threed=version >= 0x402 and 'tos4', icons=True)  # not in QEMU, but in Hatari
     if version >= 0x300:                                       # TOS 3 does not run on the 68060 that this TT may have by default
-        return Machine('atari-tt', 'm68030', 'vga16', 1440, False, False, False, True)
+        return Machine('atari-tt', 'm68030', 'vga16', 1440, False, waits=True)
     if version >= 0x205:
-        return Machine('atari-megaste', None, 'st-high', 1440, False, False, False, True)
+        return Machine('atari-megaste', None, 'st-high', 1440, False, waits=True)
     if version < 0x104:
         sys.exit('Vor TOS 1.04 startet kein GEM-Programm von selbst.')
-    return Machine('atari-ste' if version >= 0x106 else 'atari-st', None, 'st-high', 720, False, False, False)
+    return Machine('atari-ste' if version >= 0x106 else 'atari-st', None, 'st-high', 720, False)
+
+
+FALCON_MODE = 0x1A                     # VGA, 80 columns, 16 colors: 640 × 480
+
+
+def nvram() -> bytes:
+    """The battery-backed memory of the Falcon with the resolution to start in."""
+    b = bytearray(50)
+    b[8:10], b[14:17] = b'\x11\x2f', bytes((FALCON_MODE >> 8, FALCON_MODE & 0xFF, 0x87))
+    b[49] = sum(b[:48]) & 0xFF
+    b[48] = ~b[49] & 0xFF
+    return bytes(b)
 
 
 def desktop_info(m: Machine) -> dict[str, str]:
     """The files that start the program, #Z, and set the resolution, #E."""
-    start = '#Z 01 A:\\REAL.PRG@ '
+    start = f'#Z 01 {"C" if m.name == "falcon" else "A"}:\\REAL.PRG@ '
     if m.emutos:
         return {'EMUDESK.INF': '\r\n'.join(['#R 01', start, f'#E 1A E1 FF {"04" if m.mode == "vga16" else "00"} 00', ''])}
     head = ['#a000000', '#b000000', '#c7770007000600070055200505552220770557075055507703111103', '#d' + ' ' * 45]
     windows = ['#W 00 00 02 0B 26 09 00 @'] * 3
     drives = ['#M 00 00 00 FF A FLOPPY DISK@ @ ', '#T 00 03 02 FF   TRASH@ @ ']
     return {'DESKTOP.INF': '\r\n'.join([*head, start, '#E 18 11 ', *windows, *drives, '#F FF 04   @ *.*@ ', '#D FF 01   @ *.*@ ', '#G 03 FF   *.PRG@ @ ', '']) + '\x1a',
-            'NEWDESK.INF': '\r\n'.join([*head, start, f'#E 18 {"04" if m.mode == "vga16" else "01"} 00 06 ', *windows, *drives,
+            'NEWDESK.INF': '\r\n'.join([*head, start, f'#E 18 03 00 06 {FALCON_MODE >> 8:02X} {FALCON_MODE & 0xFF:02X} 00 00 00 00 ' if m.name == 'falcon' else
+                                        f'#E 18 {"04" if m.mode == "vga16" else "01"} 00 06 ', *windows, *drives,
                                         '#N FF 04 000 @ *.*@ @ ', '#D FF 01 000 @ *.*@ @ ', '#G 03 FF 000 *.PRG@ @ @ ', ''])}
 
 
@@ -261,6 +278,34 @@ def run(qemu: str, rom: Path, m: Machine, resource: bytes, shots: list[Shot]) ->
         return [fetch(f'S{i}.BIN') or b'' for i in range(len(shots))], why
 
 
+def run_falcon(hatari: str, rom: Path, m: Machine, resource: bytes, shots: list[Shot]) -> tuple[list[bytes], str]:
+    """Like run(), with a folder as hard disk and settings of its own."""
+    with tempfile.TemporaryDirectory(dir=common.TMP) as folder:
+        disk, home = Path(folder) / 'disk', Path(folder) / 'home'
+        disk.mkdir()
+        (home / 'hatari').mkdir(parents=True)
+        (home / 'hatari' / 'hatari.nvram').write_bytes(nvram())
+        for name, data in {'REAL.PRG': program(shots, m.size), 'REAL.RSC': resource, 'NEWDESK.INF': desktop_info(m)['NEWDESK.INF'].encode('latin-1')}.items():
+            (disk / name).write_bytes(data)
+        q = subprocess.Popen([hatari, '--sound', 'off', '--confirm-quit', 'off', '--machine', 'falcon', '--dsp', 'none', '--monitor', 'vga', '--memsize', '4',
+                              '--tos', str(rom), '--fast-forward', 'on', '--fast-boot', 'on', '--harddrive', str(disk)],
+                             env={**os.environ, 'HOME': str(home), 'XDG_CONFIG_HOME': str(home), 'SDL_VIDEODRIVER': 'dummy', 'SDL_AUDIODRIVER': 'dummy'},
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        files, start, why = [disk / f'S{i}.BIN' for i in range(len(shots))], time.time(), 'nicht alle Bilder kamen rechtzeitig'
+        while time.time() - start < BOOT and q.poll() is None:
+            time.sleep(0.5)
+            if (disk / 'FAILED').exists():
+                why = 'rsrc_load() hat die Datei nicht geladen'
+                break
+            if files[-1].exists() and files[-1].stat().st_size == m.size:
+                why = ''
+                break
+        if q.poll() is None:
+            q.terminate()
+        q.wait()
+        return [f.read_bytes() if f.exists() else b'' for f in files], why
+
+
 # --------------------------------------------------------------------------- Comparing
 
 def registers(raw: bytes, mode: objdraw.ScreenMode) -> list[bytes]:
@@ -278,7 +323,7 @@ def registers(raw: bytes, mode: objdraw.ScreenMode) -> list[bytes]:
 def drawing(doc: Document, shot: Shot, m: Machine) -> tuple[objdraw.Screen, int, int]:
     """What the editor draws, and the place of its top left corner on the screen."""
     mode, tree = objdraw.SCREEN_MODES[m.mode], doc.trees[shot.tree].tree
-    if not m.lines:
+    if not m.icons:
         tree = dialogs.seen(tree, {o.obj for o in tree.objects if o.type == G_CICON}, False)
     if shot.what == 'dialog':
         lay = dialogs.layout(tree, mode, doc.names, as_menu=False)
@@ -354,15 +399,17 @@ def main() -> int:
     a.add_argument('resource', type=Path)
     a.add_argument('--rom', type=Path, required=True, help='TOS ab 1.04 oder EmuTOS')
     a.add_argument('--qemu', default='qemu-system-m68k')
+    a.add_argument('--hatari', default='hatari', help='für TOS 4')
     a.add_argument('--cpu', help='anderer Prozessor, etwa m68060')
     a.add_argument('--first', type=int, default=0, help='so viele Bilder überspringen')
     a.add_argument('--limit', type=int, default=40, help='höchstens so viele Bilder')
     a.add_argument('--pictures', type=Path, help='Ordner für Bilder der Unterschiede')
     o = a.parse_args()
-    for tool in (o.qemu, 'mformat', 'mcopy', 'mtype'):
+    m = machine_for(o.rom.read_bytes())
+    falcon = m.name == 'falcon'
+    for tool in (o.hatari,) if falcon else (o.qemu, 'mformat', 'mcopy', 'mtype'):
         if shutil.which(tool) is None:
             sys.exit(f'{tool} fehlt.')
-    m = machine_for(o.rom.read_bytes())
     m.cpu = o.cpu or m.cpu
     doc = Document(o.resource)
     if doc.res.large:                                          # rsrc_load() hangs or crashes instead of reporting an error
@@ -370,7 +417,7 @@ def main() -> int:
     resource = doc.build()
     shots, left_out = shots_of(doc)
     shots = shots[o.first:o.first + o.limit]
-    count = ((m.floppy - 40) * 1024 - len(resource)) // m.size                # pictures that fit on a disk
+    count = 40 if falcon else ((m.floppy - 40) * 1024 - len(resource)) // m.size                # pictures that fit on a disk
     if not shots or count < 1:
         sys.exit('Es gibt nichts zu zeichnen.' if not shots else 'Die Datei ist zu groß für die Diskette.')
     if o.pictures:
@@ -378,7 +425,8 @@ def main() -> int:
     parts = [shots[i:i + count] for i in range(0, len(shots), count)]
     mode, equal, different, missing = objdraw.SCREEN_MODES[m.mode], 0, 0, 0
     with ThreadPoolExecutor(3) as pool:
-        for part, (raws, why) in zip(parts, pool.map(lambda part: run(o.qemu, o.rom, m, resource, part), parts)):
+        for part, (raws, why) in zip(parts, pool.map(lambda part: run_falcon(o.hatari, o.rom, m, resource, part) if falcon else
+                                             run(o.qemu, o.rom, m, resource, part), parts)):
             if why:
                 print(f'{m.name}: {why}')
             for shot, raw in zip(part, raws):

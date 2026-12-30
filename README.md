@@ -227,6 +227,12 @@ MyDial also has buttons for the keys Undo (type 18 with bit 11 of the flags, or 
 
 In the test mode, Alt with the underlined letter triggers the object, Ctrl+Z the Undo button and F1 the Help button.
 
+### 3D objects
+
+“View → 3D objects” chooses who draws them. The default is the current EmuTOS. TOS 4.02 to 4.04 on the Falcon places the text of
+activators (`FL3DACT`) a little differently, has a light outer line around backgrounds (`FL3DBAK`) with `OUTLINED`, and draws neither
+separator lines nor underlined titles. “None” is for all older versions; up to TOS 4.01 the 3D flags have no effect.
+
 ### Trying it out
 
 “Test” (F5) in a dialog, menu or alert lets you operate it as on the Atari, without an emulator. Buttons, radio buttons and
@@ -374,7 +380,7 @@ It needs a QEMU with the Atari machines (`atari-st`, `atari-tt` …), the mtools
 python3 tests/real_aes.py --rom TOS206DE.IMG --pictures differences FILE.RSC
 ```
 
-The machine is chosen by the ROM, and QEMU runs without window and sound. `run.py` does not start this comparison.
+The machine is chosen by the ROM, and QEMU runs without window and sound. With a ROM of TOS 4 it starts a Falcon in Hatari instead. `run.py` does not start this comparison.
 
 ## Layout
 

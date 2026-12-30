@@ -55,7 +55,8 @@ from translationdialog import LanguagesDialog, TranslationDialog
 from views import KEY, CategoryView, ElementTree, ErrorView, FileOverview, GoneView, NameDelegate
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.36'
+VERSION = '0.37'
+THREED = (('emutos', N_('Wie EmuTOS')), ('tos4', N_('Wie TOS 4.02 bis 4.04 (Falcon)')), ('', N_('Ohne, wie bis TOS 4.01')))
 TABLE_FILES = N_('Tabellen (*.csv *.CSV *.tsv *.txt);;Alle Dateien (*)')
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
               ('ted', N_('TEDINFOs')), ('icon', N_('Icons|Kategorie')), ('cicon', N_('Farb-Icons|Kategorie')), ('image', N_('Bitmaps|Kategorie')),
@@ -78,7 +79,8 @@ class MainWindow(QMainWindow):
         self.loose: tuple | None = None             # tab that the next click may replace
         self.palette_key = self._setting('palette', PALETTES, 'tt')
         self.screen_key = self._setting('screen', objdraw.SCREEN_MODES, 'vga16')
-        self.threed = self.settings.value('threed', True, type=bool)
+        self.threed = self.settings.value('threed', 'emutos', type=str)
+        self.threed = {'false': '', '': '', 'tos4': 'tos4'}.get(self.threed, 'emutos')         # up to 0.36 it was on or off
         self.extras = self._setting('extras', dict(extobj.STYLES), 'all')
         self._stale = False
         self._dragged = ''                          # what is being dragged over the window
@@ -278,6 +280,7 @@ class MainWindow(QMainWindow):
         for title, items, current, slot in (
                 (N_('Palette'), [(k, v[0]) for k, v in PALETTES.items()], self.palette_key, self.set_palette),
                 (N_('Bildschirm'), [(k, v.name) for k, v in objdraw.SCREEN_MODES.items()], self.screen_key, self.set_screen),
+                (N_('3D-Objekte'), THREED, self.threed, self.set_threed),
                 (N_('Erweiterte Objekte'), extobj.STYLES, self.extras, self.set_extras)):
             sub, group = m.addMenu(tr(title)), QActionGroup(self)
             for key, text in items:
@@ -286,10 +289,6 @@ class MainWindow(QMainWindow):
                 a.setChecked(key == current)
                 a.triggered.connect(lambda _=False, k=key, s=slot: s(k))
                 group.addAction(a)
-        a = m.addAction(tr('3D-Objekte'))
-        a.setCheckable(True)
-        a.setChecked(self.threed)
-        a.toggled.connect(self.set_threed)
         m.addSeparator()
         m.addAction(self.tree_dock.toggleViewAction())
         m.addAction(self.notes_dock.toggleViewAction())
@@ -1379,9 +1378,9 @@ class MainWindow(QMainWindow):
         self.settings.setValue('extras', key)
         self._redraw()
 
-    def set_threed(self, on: bool):
-        self.threed = on
-        self.settings.setValue('threed', on)
+    def set_threed(self, look: str):
+        self.threed = look
+        self.settings.setValue('threed', look)
         self._redraw()
 
     def _redraw(self):

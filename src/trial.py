@@ -109,7 +109,7 @@ def find(tree: Obj, x: int, y: int, threed: bool, ox: int = 0, oy: int = 0, dept
 class Trial:
     """objs: the objects by number, linked to a tree; x0, y0: what lies in the top left corner of the drawing."""
 
-    def __init__(self, objs: dict[int, Obj], mode: ScreenMode, threed: bool, x0: int, y0: int, w: int, h: int):
+    def __init__(self, objs: dict[int, Obj], mode: ScreenMode, threed: bool | str, x0: int, y0: int, w: int, h: int):
         self.objs, self.mode, self.threed = objs, mode, threed
         self.x0, self.y0, self.w, self.h = x0, y0, w, h
         self.drawer = Drawer(mode, threed)
@@ -319,12 +319,12 @@ def _linked(tree: rsc.Tree, mode: ScreenMode) -> dict[int, Obj]:
     return objs
 
 
-def dialog(tree: rsc.Tree, mode: ScreenMode, threed: bool) -> Form:
+def dialog(tree: rsc.Tree, mode: ScreenMode, threed: bool | str) -> Form:
     lay = dialogs.layout(tree, mode, as_menu=False)
     return Form(_linked(tree, mode), mode, threed, lay.x0, lay.y0, lay.w, lay.h)
 
 
-def alert(raw: bytes, mode: ScreenMode, threed: bool, default: int = 0) -> Form:
+def alert(raw: bytes, mode: ScreenMode, threed: bool | str, default: int = 0) -> Form:
     """form_alert(). The buttons are the last objects."""
     root = alerts.build(alerts.parse(raw), Drawer(mode, threed), default)
     m = alerts.MARGIN
@@ -336,7 +336,7 @@ def alert(raw: bytes, mode: ScreenMode, threed: bool, default: int = 0) -> Form:
 class MenuBar(Trial):
     """The menus drop down as soon as the mouse touches their title. The first one is shown as without accessories."""
 
-    def __init__(self, tree: rsc.Tree, mode: ScreenMode, threed: bool):
+    def __init__(self, tree: rsc.Tree, mode: ScreenMode, threed: bool | str):
         objs = _linked(tree, mode)
         super().__init__(objs, mode, threed, 0, 0, mode.width, mode.font.height + 3)
         bar, _, boxes = dialogs.menu_parts(tree)

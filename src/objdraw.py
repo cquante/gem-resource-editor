@@ -376,13 +376,18 @@ class Screen:
 class Drawer:
     """Drawing environment: resolution, 3D settings, object drawing routine."""
 
-    def __init__(self, mode: ScreenMode, threed: bool = True, lines: bool | None = None):
-        """lines: like threed if not given; the EmuTOS for 256 KB has the lines, but no 3D objects."""
+    def __init__(self, mode: ScreenMode, threed: bool | str = True, lines: bool | None = None):
+        """
+        threed: 'tos4' for 3D objects as in TOS 4.02 and 4.04, otherwise as in EmuTOS, which differs by some pixels.
+        lines: of EmuTOS; the one for 256 KB has them, but no 3D objects.
+        """
         self.mode = mode
-        lines = threed if lines is None else lines
+        self.tos4 = threed == 'tos4'
+        threed = bool(threed)
+        lines = threed and not self.tos4 if lines is None else lines
         self.threed = threed                    # CONF_WITH_3D_OBJECTS
-        self.nicelines = lines                 # CONF_WITH_NICELINES: separator lines instead of dashes
-        self.extended = lines                  # CONF_WITH_EXTENDED_OBJECTS: underlined strings
+        self.nicelines = lines                  # CONF_WITH_NICELINES: separator lines instead of dashes
+        self.extended = lines                   # CONF_WITH_EXTENDED_OBJECTS: underlined strings
         self.ncolors = mode.ncolors
         self.wchar, self.hchar = mode.font.width, mode.font.height
         # init_3d()
@@ -612,7 +617,9 @@ class Drawer:
                 text = bytes(((spec >> 24) & 0xFF,))
             if text is not None:
                 r = inside(t, tmpth)
-                if movetext:                                   # the EmuTOS of 2023 did this like for buttons, see below
+                if movetext and self.tos4:                     # also the EmuTOS of 2023, and still buttons, see below
+                    r = r if state & SELECTED else (r[0] - 1, r[1] - 1, r[2], r[3])
+                elif movetext:
                     r = (r[0] + 1, r[1], r[2], r[3]) if state & SELECTED else (r[0], r[1] - 1, r[2], r[3])
                 self.gr_gtext(scr, just, font, text, r, tcol, tmode)
             elif obtype == G_IMAGE and obj.image is not None:
@@ -779,7 +786,7 @@ class Drawer:
             p = [p[0] + 1, p[1] - 1, p[2] - 1, p[3] - 1, p[4] - 1, p[5] + 1]
             scr.pline(p, LBLACK)
         p = [x - 3, y + h + 2, x - 3, y - 3, x + w + 2, y - 3]
-        scr.pline(p, LBLACK)
+        scr.pline(p, LWHITE if self.tos4 else LBLACK)
         for _ in range(2):
             p = [p[0] + 1, p[1] - 1, p[2] + 1, p[3] + 1, p[4] - 1, p[5] + 1]
             scr.pline(p, WHITE)

@@ -170,7 +170,7 @@ def build(alert: Alert, drawer: Drawer, default_button: int = 0) -> Obj:
     return root
 
 
-def render(raw: bytes, mode: ScreenMode, pal: tuple[int, ...], threed: bool = True,
+def render(raw: bytes, mode: ScreenMode, pal: tuple[int, ...], threed: bool | str = True,
            default_button: int = 0) -> tuple[Alert, Rendered]:
     alert = parse(raw)
     drawer = Drawer(mode, threed)
