@@ -31,7 +31,8 @@ import trial
 import writer
 from document import Document, TedState, TextElement, TreeElement
 from i18n import N_, tr
-from objtree import (Menu, ObjState, Source, TreeState, align_keys, delete, extract, in_order, insert, is_menu, move, shape, sort)
+from objtree import (Menu, ObjState, Source, TreeState, align_keys, delete, extract, flatten, in_order, insert, is_menu, move, shape,
+                     sort)
 from texteditors import CharMap, GemLineEdit
 from views import KEY, NameEdit, RenderedView
 
@@ -595,6 +596,9 @@ class ObjectEditor(QWidget):
         self.view_menu.addActions([self.a_hide, self.a_unhide, self.a_flagged])
         self.a_fit = QAction(tr('Größe an das Bild anpassen'), self)
         self.a_fit.triggered.connect(self.fit_to_image)
+        self.a_flatten = action('object-ungroup', tr('Kasten auflösen'), 'Ctrl+Shift+G', self.flatten)
+        self.a_flatten.setToolTip(tr('Entfernt den Kasten, sein Inhalt bleibt an seinem Platz ({key})',
+                                     key=self.a_flatten.shortcut().toString(QKeySequence.SequenceFormat.NativeText)))
         self.a_order = QAction(tr('Nach Baumreihenfolge neu nummerieren'), self)
         self.a_order.triggered.connect(lambda: self.restructure(in_order(self.state)))
         self.a_keys = action('format-justify-right', tr('Tastenkürzel ausrichten'), None, self.align_keys)
@@ -622,6 +626,9 @@ class ObjectEditor(QWidget):
         self.sort_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         if self.element.kind != 'menu':
             bar.addWidget(self.sort_button)
+            b = QToolButton()
+            b.setDefaultAction(self.a_flatten)
+            bar.addWidget(b)
         else:
             b = QToolButton()
             b.setDefaultAction(self.a_keys)
@@ -1389,6 +1396,8 @@ class ObjectEditor(QWidget):
         self.a_hide.setEnabled(not self.testing and any(several))
         self.sort_button.setEnabled(ok and self.element.kind != 'menu')
         self.sort_menu.setEnabled(self.sort_button.isEnabled())
+        self.a_flatten.setEnabled(ok and self.element.kind != 'menu' and bool(several) and all(
+            c and state.get(c).children and not state.get(c).flags & rsc.INDIRECT for c in self.selection()))
         taken = self._copied()
         take = bool(taken) and not self.testing and not any(self._locked(c) for c in taken)
         put = ok
@@ -1459,6 +1468,7 @@ class ObjectEditor(QWidget):
         m.addMenu(self.view_menu)
         if self.element.kind != 'menu':
             m.addMenu(self.sort_menu)
+            m.addAction(self.a_flatten)
         m.addAction(self.a_keys if self.element.kind == 'menu' else self.a_order)
         m.exec((widget.viewport() if widget is self.outline else widget).mapToGlobal(pos))
 
@@ -1730,6 +1740,21 @@ class ObjectEditor(QWidget):
             for src in gone:
                 state = delete(state, state.find(src))
             self.restructure(state, parent)
+
+    def flatten(self):
+        """Remove the selected boxes and keep what is in them; that is selected afterwards."""
+        state, font, joined = self.state, self.screen()[0].font, False
+        boxes = [state.get(n).src for n in self.selection()]
+        inside = [state.get(c).src for n in self.selection() for c in state.get(n).children]
+        for src in boxes:
+            n = state.find(src)
+            parent, box = state.get(state.parent(n)), state.get(n)
+            joined |= all(any(state.get(c).flags & objdraw.RBUTTON for c in group) for group in (box.children, [c for c in parent.children if c != n]))
+            state = flatten(state, n, (font.width, font.height))
+        inside = [src for src in inside if src not in boxes]
+        self.restructure(state, inside[0], inside[1:])
+        if joined:                                             # the AES switches off all others with the same parent
+            self.status.emit(tr('Achtung: Radioknöpfe aus dem Kasten gehören jetzt zur selben Gruppe wie die daneben'))
 
     def shift(self, step: int):
         """Change places with the neighbor: drawing order in dialogs, position in menus."""

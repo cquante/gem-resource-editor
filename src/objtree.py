@@ -5,7 +5,7 @@ Immutable state of an object tree and the operations on its structure.
 
 The number of an object is its position in the file. Programs address objects by number, so
 in dialogs new objects are appended and moving within the tree renumbers nothing; only
-deleting, in_order() and, if wanted, sort() do. Menus are always numbered in tree order, because the AES derives
+deleting, flatten(), in_order() and, if wanted, sort() do. Menus are always numbered in tree order, because the AES derives
 the menu box from the number of the title (menu_sub in gemmnlib.c).
 """
 
@@ -15,7 +15,7 @@ from dataclasses import dataclass, field, replace
 
 import rsc
 from extobj import shortcut
-from objdraw import DISABLED, G_BOX, G_IBOX, G_STRING, G_TITLE, LASTOB
+from objdraw import DISABLED, G_BOX, G_IBOX, G_STRING, G_TITLE, HIDETREE, LASTOB
 
 
 class Source:
@@ -116,6 +116,39 @@ def delete(state: TreeState, obj: int) -> TreeState:
     gone = set(state.subtree(obj))
     objects = {o.obj: o for o in state.objects}
     return _numbered(objects, [n for n in sorted(objects) if n not in gone])
+
+
+def _sum(a: int, b: int, cell: int) -> int:
+    """
+    Add two stored coordinates. Characters and pixels are added separately, so the place is the same
+    in every resolution; only if the pixels do not fit into their byte, some become characters of `cell` pixels.
+    """
+    count = (a & 0xFF) + (b & 0xFF)
+    off = sum(v - 256 if v > 128 else v for v in (a >> 8 & 0xFF, b >> 8 & 0xFF))
+    if not -127 <= off <= 128:
+        carry = max(-count, int(off / cell))
+        count, off = count + carry, off - carry * cell
+    if count > 255:
+        count, off = 255, off + (count - 255) * cell
+    return (max(-127, min(128, off)) & 0xFF) << 8 | count
+
+
+def flatten(state: TreeState, obj: int, cell: tuple[int, int] = (8, 16)) -> TreeState:
+    """
+    Remove an object but not its children: they take its place among its siblings and stay where
+    they are on the screen. If it was hidden (HIDETREE), so are they.
+    """
+    box, parent = state.get(obj), state.parent(obj)
+    if parent is None or not box.children:
+        return state
+    objects = {o.obj: o for o in state.objects}
+    for n in box.children:
+        o = objects[n]
+        objects[n] = replace(o, x=_sum(o.x, box.x, cell[0]), y=_sum(o.y, box.y, cell[1]), flags=o.flags | box.flags & HIDETREE)
+    siblings = objects[parent].children
+    pos = siblings.index(obj)
+    objects[parent] = replace(objects[parent], children=siblings[:pos] + box.children + siblings[pos + 1:])
+    return _numbered(objects, [n for n in sorted(objects) if n != obj])
 
 
 def move(state: TreeState, obj: int, parent: int, pos: int) -> TreeState:

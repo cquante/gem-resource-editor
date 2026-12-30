@@ -188,6 +188,11 @@ themselves, or everything in the selected box. They also get new numbers in this
 fields by number; “Change numbers, too” switches this off. Nothing changes on the screen, as objects that overlap keep their order.
 Constants written by the editor and name files follow when saving, but the program has to be compiled again.
 
+“Remove box, keep contents” (Ctrl+Shift+G) deletes the selected box, but not what is in it: that moves up into the box around it
+and stays in place on the screen. Only the border and the filling of the box disappear, and the numbers after it move up. If the box
+had the flag HIDETREE, its contents get it. Radio buttons belong together if they are in the same box; if two groups become one by
+this, the editor says so.
+
 “Hide” (Ctrl+H, eye button) leaves the selected objects out of the drawing to get at those below them, for example in dialogs
 with several layers in the same place. They are gray in the list and still in the file; Ctrl+Shift+H shows all of them again.
 “Show objects with HIDETREE” draws those the program shows only later, without changing the flag. Neither affects the test mode.

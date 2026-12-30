@@ -1108,4 +1108,8 @@ EN = {
     'Objekte mit HIDETREE zeigen': 'Show objects with HIDETREE',
     '{n} Objekte sind im Editor ausgeblendet': '{n} objects are hidden in the editor',
     'Objekte im Editor ausblenden oder zeigen; die Datei ändert sich nicht': 'Hide or show objects in the editor; the file does not change',
+    'Kasten auflösen': 'Remove box, keep contents',
+    'Entfernt den Kasten, sein Inhalt bleibt an seinem Platz ({key})': 'Removes the box, its contents stay in place ({key})',
+    'Achtung: Radioknöpfe aus dem Kasten gehören jetzt zur selben Gruppe wie die daneben':
+        'Note: radio buttons from the box now belong to the same group as those beside it',
 }
