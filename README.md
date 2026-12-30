@@ -362,6 +362,15 @@ python3 tests/run.py --corpus ~/Atari:~/src    # also with real files, which are
 
 Qt runs without a window, and the editor's settings are left untouched.
 
+`tests/real_aes.py` has a real AES draw the dialogs and menus of a file and compares every pixel with the drawing of the editor.
+It needs a QEMU with the Atari machines (`atari-st`, `atari-tt` …), the mtools and a ROM of TOS 1.04 or later or of EmuTOS:
+
+```
+python3 tests/real_aes.py --rom TOS206DE.IMG --pictures differences FILE.RSC
+```
+
+The machine is chosen by the ROM, and QEMU runs without window and sound. `run.py` does not start this comparison.
+
 ## Layout
 
 | File | Purpose |
