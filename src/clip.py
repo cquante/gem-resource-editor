@@ -90,6 +90,8 @@ def why_not(el: Element) -> str:
         return tr('Das Element ist zum Löschen vorgemerkt.')
     if el.kind == 'ted':
         return tr('Eine TEDINFO lässt sich nur mit ihrem Dialog kopieren.')
+    if isinstance(el, TreeElement) and el.borrows:
+        return tr('Objekte des Baums gehören zu einem anderen Baum.')
     if isinstance(el, TreeElement) and any(o.broken != (None, None) for o in el.state.objects):
         return tr('Der Baum enthält Objekte, die sich nicht lesen lassen.')
     return ''

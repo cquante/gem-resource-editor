@@ -374,6 +374,8 @@ def _header_problems(h: dict[str, int], size: int) -> list[str]:
     p = []
     if h['vrsn'] & ~0x0007:
         p.append(tr('unbekannte Version {v}', v=hexoff(h['vrsn'])))
+    if h['rssize'] < (head := 72 if 'extvrsn' in h else 36):              # the AES reads that many bytes
+        p.append(tr('rsh_rssize ({n}) kleiner als der Header ({size})', n=h['rssize'], size=head))
     if h['rssize'] > size:
         p.append(tr('rsh_rssize ({n}) größer als die Datei ({size})', n=h['rssize'], size=size))
     for off, cnt, sz in (('object', 'nobs', SIZEOF_OBJECT), ('tedinfo', 'nted', SIZEOF_TEDINFO),
@@ -752,6 +754,16 @@ NAME_SUFFIXES = ('.hrd', '.def', '.rsd', '.dfn', '.rso', '.rsm')   # name files,
 DEF_IMAGE_ALT = 7          # “mouse cursor” (RT_MOUSE in ORCS), a free image; erd does not know it
 
 
+def def_kind(kind: int, typ: int) -> int | None:
+    """Kind of a tree or free element in a DEF file; None if it is not known, as in damaged files."""
+    return typ if kind == 0 and typ <= DEF_IMAGE_ALT else None
+
+
+def _strange_entries(names: DefNames, n: int, what: str) -> None:
+    if n:
+        names.warnings.append(tr('{what}-Datei: Einträge unbekannter Art: {n}. Vielleicht ist die Datei beschädigt.', what=what, n=n))
+
+
 def parse_def(data: bytes, what: str = 'DEF') -> DefNames:
     """
     *.DEF of the Atari RCS (and *.RSD, same format): word count, then 16 bytes per entry:
@@ -768,14 +780,16 @@ def parse_def(data: bytes, what: str = 'DEF') -> DefNames:
     count = r.w(0)
     if count * 16 > r.len:
         raise RscError(tr('{what}-Datei: Anzahl der Einträge passt nicht zur Dateigröße', what=what))
-    names = DefNames({}, {})
+    names, strange = DefNames({}, {}), 0
     for i in range(count):
         e = 2 + i * 16
-        index, kind, typ = r.w(e + 2), r.b(e + 4), r.b(e + 5)
+        index, typ = r.w(e + 2), def_kind(r.b(e + 4), r.b(e + 5))
         name = r.str(e + 6, 9)
-        if not name:
+        if r.b(e + 4) != 1 and typ is None:
+            strange += 1
+        elif not name:
             continue
-        if kind == 1:
+        elif r.b(e + 4) == 1:
             names.objects[(index >> 8, index & 0xff)] = name
         elif typ in (DEF_ALERT, DEF_STRING):
             names.strings[index] = name
@@ -784,6 +798,7 @@ def parse_def(data: bytes, what: str = 'DEF') -> DefNames:
         else:
             names.trees[index] = name
             names.tree_types[index] = typ
+    _strange_entries(names, strange, what)
     return names
 
 
@@ -811,23 +826,26 @@ def parse_dfn(data: bytes) -> DefNames:
     count = r.w(0)
     if count * 14 > r.len:
         raise RscError(tr('{what}-Datei: Anzahl der Einträge passt nicht zur Dateigröße', what='DFN'))
-    names = DefNames({}, {})
+    names, strange = DefNames({}, {}), 0
     for i in range(count):
         e = i * 14
         obj, tree, typ, ind = data[e + 2], data[e + 3], data[e + 4], data[e + 5]
         name = data[e + 6:e + 14].split(b'\0', 1)[0].decode('latin-1')
         index, kind = tree << 8 | obj, dfn_kind(typ, ind)
-        if not name:
+        if typ and kind is None:
+            strange += 1
+        elif not name:
             continue
-        if typ == 0:
+        elif typ == 0:
             names.objects[(tree, obj)] = name
         elif kind in (DEF_ALERT, DEF_STRING):
             names.strings[index] = name
         elif kind == DEF_IMAGE:
             names.images[index] = name
-        elif kind is not None:
+        else:
             names.trees[index] = name
             names.tree_types[index] = kind
+    _strange_entries(names, strange, 'DFN')
     return names
 
 

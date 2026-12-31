@@ -135,13 +135,13 @@ def _table(data: bytes, size: int, up: Update, little: bool) -> bytes:
         if little:
             is_obj, kind = e[2] == 0, rsc.dfn_kind(e[2], e[3])
             def_types |= e[2] in (5, 6)
-            if not is_obj and kind is None:
-                if up.moves:
-                    raise ValueError(e[2])                     # whose number is it?
-                out.append(bytes(e))
-                continue
         else:
-            is_obj, kind = e[4] == 1, e[5]
+            is_obj, kind = e[4] == 1, rsc.def_kind(e[4], e[5])
+        if not is_obj and kind is None:
+            if up.moves:
+                raise ValueError(i)                            # whose number is it?
+            out.append(bytes(e))
+            continue
         table = 'object' if is_obj else table_of(kind)
         new = up.entry(table, *((index >> 8, index & 0xFF) if is_obj else (index,)))
         if new is None or new[2] == '':

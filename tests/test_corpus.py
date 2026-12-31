@@ -121,11 +121,7 @@ def check_structure(path: str) -> str:
             return f'Struktur, {what}: {e!r}'
         moves = doc.moves()
         for p in namefiles.siblings(Path(path)):
-            if p.suffix.lower() != '.rsm' and namefiles.patch(p, moves) is None:
-                try:
-                    rsc.parse_names(p)
-                except rsc.RscError:
-                    continue
+            if p.suffix.lower() != '.rsm' and namefiles.patch(p, moves) is None and not damaged(p):
                 return f'Struktur, {what}: {p.name} nicht angepasst'
     return ''
 
@@ -138,7 +134,8 @@ def check_elements(path: str) -> str:
             els = [e for e in doc.elements if e.kind != 'ted' and e.state is not None]
             if what == 'neu':
                 for e in rnd.sample(els, min(6, len(els))):
-                    create.copy(doc, e)
+                    if create.can_copy(e):
+                        create.copy(doc, e)
                 for kind, _ in create.KINDS:
                     create.create(doc, kind)
             else:
@@ -157,11 +154,7 @@ def check_elements(path: str) -> str:
             if [e.state for e in again.texts if e.kind != 'ted'] != [e.state for e in doc.texts if e.kind != 'ted']:
                 return f'Elemente, {what}: Texte stimmen nicht'
             for p in namefiles.siblings(Path(path)):
-                if p.suffix.lower() != '.rsm' and namefiles.patch(p, moves, changed) is None:
-                    try:
-                        rsc.parse_names(p)
-                    except rsc.RscError:
-                        continue
+                if p.suffix.lower() != '.rsm' and namefiles.patch(p, moves, changed) is None and not damaged(p):
                     return f'Elemente, {what}: {p.name} nicht angepasst'
     except WriteError as e:
         if '64 KB' not in str(e):
@@ -193,7 +186,7 @@ def check_clip(path: str) -> str:
                 for a, b in zip(els, clip.paste(target, found), strict=True):
                     if kind in ('dialog', 'menu'):
                         plain = lambda s: [(o.type, o.ext_type, o.state, o.x, o.y, o.w, o.h, o.spec, o.text, o.children, o.ref is None) for o in s.objects]
-                        same_state = plain(a.state) == plain(b.state)
+                        same_state = plain(objtree.without_gaps(a.state)) == plain(b.state)
                     else:
                         same_state = create.fitting(a.state) == b.state
                     if not same_state:
@@ -246,6 +239,14 @@ CHECKS = (check, check_structure, check_elements, check_clip)
 REFUSED = 'Es wurde nichts geschrieben'
 
 
+def damaged(p: Path) -> bool:
+    """A name file that cannot follow: not readable, or with entries that make no sense."""
+    try:
+        return p.suffix.lower() in ('.def', '.rsd', '.dfn') and bool(rsc.parse_names(p).warnings)
+    except rsc.RscError:
+        return True
+
+
 def look(path: str) -> tuple[str, bool]:
     """Why the file cannot be read (empty: it can), and whether it refers to data behind its end."""
     try:
@@ -288,6 +289,7 @@ class Corpus(unittest.TestCase):
         refused = [(f, r) for f, r in found if looks[f][1] and REFUSED in r]
         bad = [f'{f}: {r}' for f, r in found if (f, r) not in refused]
         listed('Dateien nicht lesbar, übersprungen', [f'{f}: {why}' for f, (why, _) in looks.items() if why])
+        listed('Namensdateien nicht lesbar oder beschädigt', [str(p) for f in paths if not looks[f][0] for p in namefiles.siblings(Path(f)) if damaged(p)])
         listed('Dateien verweisen hinter ihr Ende, Speichern abgelehnt', sorted({f for f, _ in refused}))
         print(f'{len(files) - sum(bool(why) for why, _ in looks.values())} echte Dateien geprüft')
         self.assertEqual(bad, [], '\n' + '\n'.join(bad))

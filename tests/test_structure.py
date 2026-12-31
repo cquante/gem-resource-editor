@@ -6,11 +6,14 @@ import unittest
 from pathlib import Path
 
 import common
+import clip
 import create
 import header
 import namefiles
 import objtree
 import rsc
+import rscbuild
+import writer
 from common import FORMATS, document
 from document import Document, TextState
 
@@ -65,6 +68,61 @@ class Structure(unittest.TestCase):
         el = doc.of_kind('dialog')[0]
         doc.edit(el, objtree.insert(el.state, 0, objtree.extract(el.state, 1)))
         self.assertEqual([o.obj for o in el.state.objects if o.flags & 0x20], [len(el.state.objects) - 1])
+
+    def test_place_of_an_empty_table(self):
+        """It may be in the middle of something else, but must not end up behind the end of the file."""
+        for kw in FORMATS:
+            b = rscbuild.sample()
+            b.frstr = []
+            p = writer.Patcher(b.build(**kw))
+            tree = p.res.trees[1]
+            start, size = tree.root.offset, len(tree.objects) * rsc.SIZEOF_OBJECT
+            p.set_header('frstr', start + size - 6)
+            p.cut_objects(start, len(tree.objects))
+            self.assertEqual((p.h['frstr'], p.h['nstring']), (start, 0))
+
+    def test_no_header(self):
+        for size in (36, 6084):
+            with self.assertRaises(rsc.RscError):
+                rsc.parse(bytes(size))
+
+    def gaps(self, **kw) -> Document:
+        """The sample; object 1 of the dialog belongs to nothing any more."""
+        data = bytearray(rscbuild.sample().build(**kw))
+        root = rsc.parse(bytes(data)).trees[0].root
+        data[root.offset + 2:root.offset + 4] = (2).to_bytes(2, 'little' if kw.get('little') else 'big')
+        return Document(common.write(bytes(data)))
+
+    def test_copy_with_gaps_in_the_numbers(self):
+        for kw in FORMATS:
+            doc = self.gaps(**kw)
+            el = doc.trees[0]
+            self.assertEqual((el.regular, [o.obj for o in el.state.objects]), (False, [0, 2, 3, 4, 5, 6, 7, 8]))
+            new = create.copy(doc, el)
+            self.assertEqual([o.obj for o in new.state.objects], list(range(8)))
+            self.assertEqual(new.state.get(0).children, tuple(range(1, 8)))
+            look = lambda s: [(o.type, o.state, o.x, o.y, o.w, o.h, o.spec, o.text) for o in s.objects]
+            self.assertEqual(look(new.state), look(el.state))
+            target = Document('x.rsc', create.empty_file())
+            pasted, = clip.paste(target, clip.decode(clip.encode([el])))
+            self.assertEqual((look(pasted.state), objtree.shape(pasted.state)), (look(el.state), objtree.shape(new.state)))
+            target.verify(target.build())
+            doc.save()
+            again = Document(doc.path)
+            self.assertEqual(look(again.trees[2].state), look(el.state))
+            self.assertEqual((again.trees[0].regular, again.trees[2].regular), (False, True))
+
+    def test_tree_with_the_objects_of_another(self):
+        """Copying it would lose them."""
+        data = bytearray(rscbuild.sample().build())
+        at = rsc.parse(bytes(data)).header['trindex']
+        data[at + 4:at + 8] = data[at:at + 4]
+        doc = Document(common.write(bytes(data)))
+        self.assertEqual([create.can_copy(t) for t in doc.trees], [True, False])
+        self.assertEqual([bool(clip.why_not(t)) for t in doc.trees], [False, True])
+        create.copy(doc, doc.trees[0])
+        doc.save()
+        self.assertEqual(len(Document(doc.path).trees), 3)
 
     def test_not_below_itself(self):
         s = document().of_kind('menu')[0].state
@@ -129,6 +187,23 @@ class Structure(unittest.TestCase):
         doc.save()
         self.assertEqual((doc.name_notes, [e[3].rstrip(b'\0') for e in self.entries(p)]), ([], [b'HAUPT', b'WHAT', b'STRNG2']))
         before = p.read_bytes()
+        doc.delete(doc.trees[0])
+        doc.save()
+        self.assertEqual((len(doc.name_notes), p.read_bytes()), (1, before))
+
+    def test_damaged_def(self):
+        """A line feed turned into two characters moves everything behind it; what makes no sense stays as it is."""
+        doc = document()
+        p = doc.path.with_suffix('.rsd')
+        entry = lambda n, kind, typ, name: struct.pack('>HHBB', 0, n, kind, typ) + name.ljust(10, b'\0')
+        p.write_bytes(struct.pack('>H', 3) + entry(0, 0, 3, b'DIALOG') + entry(0, 11, 1, b'\0NAME') + entry(1, 0, 5, b'FREI'))
+        doc = Document(doc.path)
+        self.assertEqual((doc.names.trees, doc.names.strings, len(doc.names.warnings)), ({0: 'DIALOG'}, {1: 'FREI'}, 1))
+        doc.rename(doc.trees[0], 'HAUPT')
+        doc.save()
+        self.assertEqual((doc.name_notes, rsc.parse_names(p).trees), ([], {0: 'HAUPT'}))
+        before = p.read_bytes()
+        self.assertIn(entry(0, 11, 1, b'\0NAME'), before)
         doc.delete(doc.trees[0])
         doc.save()
         self.assertEqual((len(doc.name_notes), p.read_bytes()), (1, before))

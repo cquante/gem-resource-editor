@@ -26,6 +26,8 @@ from rsc import (HEADER_FIELDS, INDIRECT, SIZEOF_BITBLK, SIZEOF_CICON, SIZEOF_IC
 NIL = 0xFFFFFFFF
 PLAIN_SPEC = (20, 25, 27, 33)           # ob_spec is not a reference: G_BOX, G_IBOX, G_BOXCHAR, G_CICON
 OFFSET_FIELDS = HEADER_FIELDS[1:10] + ('rssize',)
+COUNTS = {'object': 'nobs', 'tedinfo': 'nted', 'iconblk': 'nib', 'bitblk': 'nbb', 'frstr': 'nstring', 'frimg': 'nimages',
+          'trindex': 'ntree'}
 TEXT_SIZE = 12                          # room for the text of a color icon
 
 
@@ -73,14 +75,17 @@ class Patcher:
         out = {self.h[table] + i * size for i in range(self.h[count])}
         return out | {o.spec for o in self.res.objects if o.type == obj_type and 0 < o.spec <= self.r.len - size}
 
+    def field_at(self, i: int) -> int:
+        """Position of a header field."""
+        return 4 + 4 * (i - 1) if self.res.large else 2 * i
+
     def pointers(self) -> dict[int, tuple[int, int]]:
         """All references of the file: position -> (size in bytes, value)."""
         h, r = self.h, self.r
         out: dict[int, tuple[int, int]] = {}
         for i, name in enumerate(HEADER_FIELDS):
             if name in OFFSET_FIELDS:
-                loc, size = (4 + 4 * (i - 1), 4) if self.res.large else (2 * i, 2)
-                out[loc] = (size, h[name])
+                out[self.field_at(i)] = (4 if self.res.large else 2, h[name])
 
         def add(loc: int):
             if 0 < loc <= r.len - 4:
@@ -129,11 +134,15 @@ class Patcher:
 
         if delta:
             pointers = self.pointers()
+            # the place of an empty table means nothing and may be anywhere, but not behind the end of the file
+            idle = {self.field_at(i) for i, name in enumerate(HEADER_FIELDS) if name in COUNTS and not self.h[COUNTS[name]]}
             self.data[start:end] = new
             for loc, (size, value) in pointers.items():
                 if start <= loc < end and old_len:
                     continue
                 target = value + delta if end <= value <= limit and value != NIL else value
+                if loc in idle and start + len(new) < value < end:
+                    target = start + len(new)
                 if size == 2 and target > 0xFFFF:
                     raise WriteError(tr('Die Datei würde größer als 64 KB. Das Standardformat kann nur '
                                         '16-Bit-Offsets im Kopf speichern.'))
@@ -340,7 +349,7 @@ class Patcher:
         if not self.res.large and value > 0xFFFF:
             raise WriteError(tr('Die Datei würde größer als 64 KB. Das Standardformat kann nur '
                                 '16-Bit-Offsets im Kopf speichern.'))
-        self.poke(*((4 + 4 * (i - 1), self.pack('I', value)) if self.res.large else (2 * i, self.pack('H', value))))
+        self.poke(self.field_at(i), self.pack('I' if self.res.large else 'H', value))
 
     def add_data(self, raw: bytes) -> int:
         """Put new data at the end of the main part. Returns its position."""

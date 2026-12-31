@@ -96,6 +96,12 @@ def _numbered(objects: dict[int, ObjState], order: list[int]) -> TreeState:
     return TreeState(tuple(out))
 
 
+def without_gaps(state: TreeState) -> TreeState:
+    """Consecutive numbers in the same order; in some files unused objects lie between those of a tree."""
+    numbers = [o.obj for o in state.objects]
+    return state if numbers == list(range(len(numbers))) else _numbered({o.obj: o for o in state.objects}, numbers)
+
+
 def in_order(state: TreeState) -> TreeState:
     return _numbered({o.obj: o for o in state.objects}, state.subtree(0))
 

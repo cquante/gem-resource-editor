@@ -434,6 +434,11 @@ class TreeElement(Element):
     def title(self) -> str:
         return self.name or tr('Baum {n}', n=self.index)
 
+    @property
+    def borrows(self) -> bool:
+        """Do objects of the tree belong to another one, so that `state` lacks them?"""
+        return len(own_objects(self.tree)) != len(self.tree.objects)
+
     def sync(self) -> None:
         """Transfer the working state to the objects from which the tree is drawn."""
         if self.state is None:

@@ -715,6 +715,14 @@ class Gui(unittest.TestCase):
                 row = sum(0x80 >> x for x in range(8) if img.pixelColor(x, y).lightness() < 128)
                 self.assertEqual(row, FONT_8X16.row(c, y), hex(c))
 
+    def test_overview_reports_a_damaged_name_file(self):
+        path = common.sample()
+        path.with_suffix('.def').write_bytes(bytes((0, 1, 0, 0, 0, 0, 11, 1)) + b'NAME'.ljust(10, b'\0'))
+        self.w.load(path)
+        view = self.w.file_view
+        self.assertIn('DEF-Datei', view.warnings.text())
+        self.assertFalse(view.warnings.isHidden())
+
     def test_large_format_is_warned_about(self):
         view = self.w.file_view
         for kw in common.FORMATS:
