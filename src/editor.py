@@ -55,7 +55,7 @@ from translationdialog import LanguagesDialog, TranslationDialog
 from views import KEY, CategoryView, ElementTree, ErrorView, FileOverview, GoneView, NameDelegate, PrefixDialog
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.46'
+VERSION = '0.47'
 THREED = (('emutos', N_('Wie EmuTOS')), ('tos4', N_('Wie TOS 4.02 bis 4.04 (Falcon)')), ('', N_('Ohne, wie bis TOS 4.01')))
 TABLE_FILES = N_('Tabellen (*.csv *.CSV *.tsv *.txt);;Alle Dateien (*)')
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
@@ -910,7 +910,7 @@ class MainWindow(QMainWindow):
     def _adjusted(self, images: list[tuple[str, QImage]], kind: str, room: tuple[int, int] = (640, 400)):
         """Show the dialog for each picture; yields (kind, state, name) for a new element;
         for kind 'layers' a list of states. kind '': to be chosen; room: see default_size."""
-        options, last = None, kind
+        options, last, shown = None, kind, None
         ways = [] if kind else [*((k, text) for k, _, text in IMAGE_OBJECTS), ('layers', N_('Mehrfarbig aus Bitmaps (G_IMAGE)'))]
         look = lambda img, o: (imageimport.layer_preview(img, o, self.pal) if o.how == 'layers'
                                else imageimport.previews(imageimport.new_state(o.how, img, o, self.pal), self.pal))
@@ -929,6 +929,9 @@ class MainWindow(QMainWindow):
                 fresh = defaults(last)
                 if last in ('image', 'layers'):                            # bitmaps keep their own sizes, icons the chosen one
                     options = replace(options, w=fresh.w, h=fresh.h)
+                elif options.keep and last != 'cursor' and img.width() * shown.height() != img.height() * shown.width():
+                    w, h = imageimport.in_proportion(img, max(options.w, options.h))       # as large, but in its own shape
+                    options = replace(options, w=w, h=h)
                 if options.fit == 'orig' and (img.width() > options.w or img.height() > options.h):
                     options = replace(options, fit='fit')
             else:
@@ -937,7 +940,7 @@ class MainWindow(QMainWindow):
                             else 'cicon' if self.doc.of_kind('cicon') else 'icon')
                 before, options = options, defaults(last)
                 if before is not None:
-                    options = replace(options, depths=before.depths, inks=before.inks)
+                    options = replace(options, depths=before.depths, inks=before.inks, keep=before.keep)
                 elif self.screen_mode.planes == 2:
                     options = replace(options, inks=0)
                 title = (tr('Bild einfügen') if not kind else self._new_text(kind) if kind in dict(create.KINDS)
@@ -950,7 +953,7 @@ class MainWindow(QMainWindow):
                     kind != 'image' or bool(ways), called, self.doc.name_limit)
                 if not dlg.exec():
                     return
-                options = dlg.options()
+                options, shown = dlg.options(), img
                 last, called = options.how, dlg.name.text()
             yield last, (imageimport.layers(img, options, self.pal)[0] if last == 'layers'
                          else imageimport.new_state(last, img, options, self.pal)), called

@@ -7,6 +7,7 @@ dialog in which this is adjusted before anything is inserted.
 
 from __future__ import annotations
 
+import math
 from array import array
 from collections import Counter
 from dataclasses import dataclass, replace
@@ -17,7 +18,7 @@ from typing import Callable
 from PyQt6.QtCore import QMimeData, QRect, QSize, Qt, QTimer
 from PyQt6.QtGui import QImage, QImageReader
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGridLayout, QHBoxLayout, QLabel,
-                             QSlider, QSpinBox, QVBoxLayout, QWidget)
+                             QSlider, QSpinBox, QToolButton, QVBoxLayout, QWidget)
 
 import create
 import img as gemimg
@@ -56,6 +57,7 @@ class Options:
     rest: bool = False                 # use for the remaining pictures as well
     mask: str = 'exact'                # shape of the mask, for images that have one
     inks: int = 4                      # colors of stacked bitmaps, see INKS
+    keep: bool = True                  # width and height follow the proportions of the picture
 
 
 # --------------------------------------------------------------------------- Reading
@@ -85,6 +87,15 @@ def image_files(mime: QMimeData) -> list[str]:
 
 # --------------------------------------------------------------------------- Conversion
 
+def in_proportion(img: QImage, edge: int) -> tuple[int, int]:
+    """
+    A size in the proportions of the picture, about `edge` pixels on the longer side: the width has to be
+    a multiple of 16, the height follows from it. Very tall pictures get empty space at the sides instead.
+    """
+    w = max(16, int(edge * min(1, img.width() / img.height()) / 16 + 0.5) * 16)
+    return w, max(1, min(2 * edge, round(w * img.height() / img.width())))
+
+
 def default_size(kind: str, img: QImage, room: tuple[int, int] = (640, 400)) -> tuple[int, int]:
     """The original size if it suits the kind and, for bitmaps, the room; widths are multiples of 16."""
     w, h = img.width(), img.height()
@@ -94,7 +105,7 @@ def default_size(kind: str, img: QImage, room: tuple[int, int] = (640, 400)) -> 
         s = min(1, max(16, room[0] // 16 * 16) / w, max(1, room[1]) / h)
         w, h = max(1, round(w * s)), max(1, round(h * s))
     elif max(w, h) > 64:
-        w = h = create.SIZE
+        return in_proportion(img, create.SIZE)
     return (w + 15) // 16 * 16, h
 
 
@@ -331,6 +342,18 @@ def previews(state: ImageState, pal) -> list[tuple[str, QImage]]:
 
 # --------------------------------------------------------------------------- Dialog
 
+class Height(QSpinBox):
+    """follow: gets the steps of the arrows; if it returns True, it has done something else with them."""
+
+    def __init__(self, follow: Callable[[int], bool]):
+        super().__init__()
+        self.follow = follow
+
+    def stepBy(self, steps: int):
+        if not self.follow(steps):
+            super().stepBy(steps)
+
+
 class ImportDialog(QDialog):
     """Adjust a picture; accepting it is the confirmation to insert it."""
 
@@ -367,7 +390,7 @@ class ImportDialog(QDialog):
             self.how.activated.connect(self._start_over)
         self.depths = self._combo(form, tr('Farbstufen'), DEPTHS if depths else (), options.depths)
         self.inks = self._combo(form, tr('Farben'), INKS if any(k == 'layers' for k, _ in hows) else (), options.inks)
-        self.w, self.h = QSpinBox(), QSpinBox()
+        self.w, self.h = QSpinBox(), Height(self._step)
         step = 1 if whole else 16
         self.w.setRange(step, whole[0] if whole else MAX_SIZE)
         self.w.setSingleStep(step)
@@ -375,11 +398,25 @@ class ImportDialog(QDialog):
         self.w.setValue(options.w)
         self.h.setValue(options.h)
         self.w.editingFinished.connect(lambda: self.w.setValue((self.w.value() + step - 1) // step * step))
+        self._setting = False
         for s in (self.w, self.h):
             s.valueChanged.connect(self.refresh)
+            s.valueChanged.connect(lambda _, s=s: self._follow(s))
         form.addRow(tr('Breite') if whole else tr('Breite (Vielfaches von {n})', n=step), self.w)
         form.addRow(tr('Höhe'), self.h)
+        self.lock = QToolButton()
+        self.lock.setText(tr('Seitenverhältnis sperren'))
+        self.lock.setToolTip(tr('Breite und Höhe ändern sich nur gemeinsam, so wie es zur Form des Bildes passt'))
+        self.lock.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.lock.setCheckable(True)
+        self.lock.toggled.connect(self._locked)
+        form.addRow('', self.lock)
         self.fit = self._combo(form, tr('Anpassung'), FITS, options.fit)
+        self.fit.activated.connect(lambda _: self.fit.currentData() != 'orig' or self.lock.setChecked(False))    # nothing is scaled
+        self._setting = True
+        self.lock.setChecked(options.keep)
+        self._setting = False
+        self._show_lock()
         self.smooth = self._check(form, tr('Weich skalieren'), options.smooth)
         self.smooth.setToolTip(tr('Für Fotos und Zeichnungen; ohne Haken bleiben die Kanten von Pixelgrafik scharf'))
         self.dither = self._combo(form, tr('Rasterung'), DITHERS, options.dither)
@@ -446,12 +483,45 @@ class ImportDialog(QDialog):
                        self.contrast.value(), self.invert.isChecked(), self.cutout.isChecked(), self.tolerance.value(),
                        self.depths.currentData() or self._start.depths, how, self.rest.isChecked(),
                        mask=self.mask.currentData() if self.masked and how not in ('image', 'layers') else 'exact',
-                       inks=self._start.inks if self.inks.currentData() is None else self.inks.currentData())
+                       inks=self._start.inks if self.inks.currentData() is None else self.inks.currentData(),
+                       keep=self.lock.isChecked())
+
+    def _show_lock(self):
+        self.lock.setIcon(theme.icon('object-locked' if self.lock.isChecked() else 'object-unlocked'))
+
+    def _locked(self, on: bool):
+        self._show_lock()
+        if on and self.fit.currentData() != 'orig':            # in its original size it may have some space around it
+            self._follow(self.w)
+
+    def _step(self, steps: int) -> bool:
+        """The arrows of the height go through the heights that suit the possible widths."""
+        if not self.lock.isChecked():
+            return False
+        step = self.w.singleStep()
+        self.w.setValue(self.w.value() + steps * step * max(1, math.ceil(self.img.width() / self.img.height() / step)))
+        return True
+
+    def _follow(self, changed: QSpinBox):
+        """One side was changed: if they are locked, so is the other, and the picture is scaled with them."""
+        if self._setting or not self.lock.isChecked():
+            return
+        self._setting = True
+        ratio, step = self.img.width() / self.img.height(), self.w.singleStep()
+        if changed is self.w:
+            self.h.setValue(round((self.w.value() + step - 1) // step * step / ratio))
+        else:
+            self.w.setValue(int(self.h.value() * ratio / step + 0.5) * step)
+        if self.fit.currentData() == 'orig':
+            self.fit.setCurrentIndex(self.fit.findData('fit'))
+        self._setting = False
 
     def _start_over(self, _):
         o = self.defaults(self.how.currentData())
+        self._setting = True
         self.w.setValue(o.w)
         self.h.setValue(o.h)
+        self._setting = False
         self.fit.setCurrentIndex(self.fit.findData(o.fit))
         self.dither.setCurrentIndex(self.dither.findData(o.dither))
         self.cutout.setChecked(o.cutout)
@@ -463,7 +533,7 @@ class ImportDialog(QDialog):
 
     def show_result(self):
         o = self.options()
-        for s in (self.w, self.h):
+        for s in (self.w, self.h, self.lock):
             s.setEnabled(not self.whole or o.how == 'float')
         self.tolerance.setEnabled(o.cutout)
         self.mask.setEnabled(o.how not in ('image', 'layers'))

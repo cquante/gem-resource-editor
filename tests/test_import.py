@@ -62,6 +62,15 @@ class Conversion(unittest.TestCase):
         way = lambda *a: imageimport.default_options(ramp(64, 64), *a).dither
         self.assertEqual([way(32, 32, 'new', 2), way(32, 32, 'new', 16), way(128, 64, 'new', 16)], ['diffusion', 'none', 'diffusion'])
 
+    def test_default_size(self):
+        """In the shape of the picture, as far as widths in steps of 16 permit."""
+        size = lambda kind, *s: imageimport.default_size(kind, QImage(*s, QImage.Format.Format_RGB32))
+        for kind in ('icon', 'cicon'):
+            self.assertEqual([size(kind, *s) for s in ((300, 120), (120, 300), (600, 800), (500, 500), (3000, 1), (1, 3000))],
+                             [(32, 13), (16, 40), (32, 43), (32, 32), (32, 1), (16, 64)])
+            self.assertEqual([size(kind, *s) for s in ((64, 40), (20, 40))], [(64, 40), (32, 40)])     # small ones as they are
+        self.assertEqual((size('image', 300, 120), size('cursor', 300, 120)), ((304, 120), (16, 16)))
+
     def test_extreme_sizes(self):
         for size in ((1, 1), (3000, 1), (1, 3000), (17, 900)):
             for fit, _ in imageimport.FITS:
@@ -147,7 +156,7 @@ class Conversion(unittest.TestCase):
             img = picture(200, 120)
             o = replace(imageimport.default_options(img, *imageimport.default_size(kind, img)), depths=depths, cutout=True)
             made.append(doc.add(kind, imageimport.new_state(kind, img, o, common.PAL)))
-        self.assertEqual([(e.state.w, e.state.h) for e in made], [(32, 32), (32, 32), (208, 120)])
+        self.assertEqual([(e.state.w, e.state.h) for e in made], [(32, 19), (32, 19), (208, 120)])
         self.assertEqual([lv.planes for lv in made[1].state.levels], [1, 4, 8])
         doc.save()
         again = Document(doc.path)
@@ -248,6 +257,21 @@ class DragAndDrop(unittest.TestCase):
         self.drop(self.files((30, 30), (90, 50), (2000, 1000)), self.at(('category', 'image')))
         self.assertEqual((self.count('image'), len(self.dialogs)), (m + 3, 4))
         self.assertEqual([(e.state.w, e.state.h) for e in self.w.doc.of_kind('image')[-3:]], [(32, 30), (96, 50), (640, 320)])
+
+    def test_shape_of_the_picture(self):
+        self.drop(self.files((300, 120)), self.at(('category', 'cicon')))
+        self.assertEqual([(e.state.w, e.state.h) for e in self.w.doc.of_kind('cicon')[-1:]], [(32, 13)])
+
+        def larger(dlg):
+            dlg.w.stepUp()
+            dlg.rest.setChecked(True)
+            return True
+        self.adjust = larger
+        for locked, sizes in ((True, [(48, 19), (48, 19), (16, 40), (48, 48)]), (False, [(48, 13)] * 4)):
+            self.adjust = lambda dlg: dlg.lock.setChecked(locked) or larger(dlg)
+            self.drop(self.files((300, 120), (600, 240), (120, 300), (90, 90)), self.at(('category', 'cicon')))
+            self.assertEqual([(e.state.w, e.state.h) for e in self.w.doc.of_kind('cicon')[-4:]], sizes)
+        self.assertTrue(self.w.save())
 
     def open(self, kind):
         self.w.open_key((kind, 0))
@@ -592,6 +616,48 @@ class DragAndDrop(unittest.TestCase):
         mime.setUrls([QUrl.fromLocalFile(str(path))])
         self.assertTrue(self.drop(mime, self.at(('category', 'icon'))))
         self.assertEqual(self.w.doc.path, path)
+
+    def test_locked_proportions(self):
+        dialog = lambda *size, o=Options(32, 13), **kw: ImportDialog(None, picture(*size), o, lambda o: [('x', picture(8, 8))], 't', 'ok', **kw)
+        size = lambda dlg: (dlg.w.value(), dlg.h.value())
+        dlg = dialog(300, 120)
+        self.assertTrue(dlg.lock.isChecked() and dlg.options().keep)
+        seen = [size(dlg)]
+        for side in (dlg.w, dlg.w, dlg.h, dlg.h):                        # the arrows of both do the same
+            side.stepUp()
+            seen.append(size(dlg))
+        dlg.h.stepDown()
+        self.assertEqual((seen, size(dlg)), ([(32, 13), (48, 19), (64, 26), (80, 32), (96, 38)], (80, 32)))
+        dlg.h.setValue(20)                                               # typed: it stays, the nearest width suits
+        self.assertEqual(size(dlg), (48, 20))
+        dlg.lock.click()
+        dlg.h.stepUp()
+        dlg.w.setValue(96)
+        self.assertEqual((size(dlg), dlg.options().keep), ((96, 21), False))
+        dlg.lock.click()
+        self.assertEqual(size(dlg), (96, 38))
+        dlg.w.setValue(1024)
+        dlg.w.stepUp()
+        self.assertEqual(size(dlg), (1024, 410))
+        wide = dialog(4000, 50)
+        wide.h.stepUp()
+        self.assertGreater(wide.w.value(), 32)
+        # a small picture in its original size has space around it, until it is scaled
+        dlg = dialog(20, 40, o=Options(32, 40, 'orig'))
+        dlg.lock.click()
+        dlg.lock.click()
+        self.assertEqual((size(dlg), dlg.fit.currentData()), ((32, 40), 'orig'))
+        dlg.w.stepUp()
+        self.assertEqual((size(dlg), dlg.fit.currentData()), ((48, 96), 'fit'))
+        dlg.fit.setCurrentIndex(0)
+        dlg.fit.activated.emit(0)
+        self.assertFalse(dlg.lock.isChecked())
+        dlg = dialog(300, 120, whole=(40, 32), hows=[('float', 'x'), ('replace', 'y')])       # in the pixel editor every width will do
+        dlg.w.setValue(25)
+        self.assertEqual((size(dlg), dlg.lock.isEnabled()), ((25, 10), True))
+        dlg.how.setCurrentIndex(1)
+        dlg.show_result()
+        self.assertFalse(dlg.lock.isEnabled())
 
     def test_dialog_values(self):
         seen = []

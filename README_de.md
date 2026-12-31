@@ -134,6 +134,10 @@ eingefügt. Vorher zeigt ein Dialog das Ergebnis; Größe, Anpassung, Rasterung,
 der Hintergrund lässt sich durchsichtig machen, und für Farb-Icons sind die Farbstufen wählbar. „Abbrechen“ ändert
 nichts. Mehrere Bilder kommen nacheinander an die Reihe oder werden alle wie das erste umgewandelt.
 
+Neue Elemente beginnen in der Form des Bildes; größere Bilder werden als Icon etwa 32 Pixel lang. „Seitenverhältnis sperren“ hält
+Breite und Höhe zusammen: Ändert sich eine, folgt die andere, und das Bild wird mitskaliert. Weil die Breite ein Vielfaches von 16
+sein muss, richtet sich die Höhe nach ihr.
+
 Icons und Bitmaps sind in GEM immer einfarbig; Farbe gibt es nur in Farb-Icons. Bei farbigen Bildern weist der Dialog
 darauf hin und bietet an, stattdessen ein Farb-Icon anzulegen.
 

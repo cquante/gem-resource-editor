@@ -793,6 +793,9 @@ EN = {
     'keine': 'none',
     'Toleranz': 'Tolerance',
     'Umkehren': 'Invert',
+    'Seitenverhältnis sperren': 'Lock aspect ratio',
+    'Breite und Höhe ändern sich nur gemeinsam, so wie es zur Form des Bildes passt':
+        'Width and height only change together, as it suits the shape of the picture',
     'Weich skalieren': 'Smooth scaling',
     'Einfügen|Anpassungsdialog': 'Insert',
     'Bilder auf Icons, Farb-Icons, Bitmaps, in einen Pixel-Editor oder auf einen Dialog ziehen': 'Drag pictures to icons, color icons, bitmaps, into a pixel editor or onto a dialog',

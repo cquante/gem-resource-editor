@@ -129,6 +129,10 @@ a dialog shows the result and lets you choose size, fit, dithering, brightness a
 transparent, and pick the color depths of a color icon; “Cancel” changes nothing. Several pictures at once are shown one
 after the other, or all converted like the first one.
 
+New elements start in the shape of the picture; larger pictures become icons about 32 pixels long. “Lock aspect ratio” keeps
+width and height together: when one changes, the other follows, and the picture is scaled with them. As the width has to be a
+multiple of 16, the height is derived from it.
+
 Icons and bitmaps are always monochrome in GEM; only color icons have colors. For colored pictures the dialog says so and
 offers to create a color icon instead.
 
