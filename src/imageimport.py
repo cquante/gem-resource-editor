@@ -18,7 +18,7 @@ from typing import Callable
 from PyQt6.QtCore import QMimeData, QRect, QSize, Qt, QTimer
 from PyQt6.QtGui import QImage, QImageReader
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGridLayout, QHBoxLayout, QLabel,
-                             QSlider, QSpinBox, QToolButton, QVBoxLayout, QWidget)
+                             QLayout, QSlider, QSpinBox, QToolButton, QVBoxLayout, QWidget)
 
 import create
 import img as gemimg
@@ -58,6 +58,7 @@ class Options:
     mask: str = 'exact'                # shape of the mask, for images that have one
     inks: int = 4                      # colors of stacked bitmaps, see INKS
     keep: bool = True                  # width and height follow the proportions of the picture
+    picked: bool = False               # the color levels were chosen by hand, not suggested
 
 
 # --------------------------------------------------------------------------- Reading
@@ -274,6 +275,16 @@ def new_state(kind: str, img: QImage, o: Options, pal) -> ImageState:
     return fill_levels(create.image_state(kind, o.w, o.h, o.depths), img, o, pal)
 
 
+def suggested_depths(img: QImage, o: Options, pal) -> tuple[int, ...]:
+    """256 colors if a good part of the picture comes noticeably closer to the original with them, otherwise 16."""
+    px, _ = prepare(img, Options(min(40, o.w), min(40, o.h), smooth=False, cutout=o.cutout))           # a sample, without blending colors
+    seen = Counter(c & 0xFFFFFF if c & 0xFFFFFF in (0, 0xFFFFFF) else c & 0xFCFCFC | 0x020202 for c in px if c >> 24 >= 128)
+    few, many = (render.hw_palette(pal, planes) for planes in (4, 8))
+    off = lambda c, colors: math.sqrt(distance(c, colors[nearest(c, colors)]) / 10)                    # 0 … 255
+    better = sum(n for c, n in seen.items() if off(c, few) - off(c, many) > 10)
+    return (8,) if better * 20 > sum(seen.values()) else (4,)
+
+
 GRAIN = 0.15                           # how much a mixture counts as worse than the plain color, by contrast
 
 
@@ -389,6 +400,7 @@ class ImportDialog(QDialog):
         if defaults:
             self.how.activated.connect(self._start_over)
         self.depths = self._combo(form, tr('Farbstufen'), DEPTHS if depths else (), options.depths)
+        self._suggested = options.depths
         self.inks = self._combo(form, tr('Farben'), INKS if any(k == 'layers' for k, _ in hows) else (), options.inks)
         self.w, self.h = QSpinBox(), Height(self._step)
         step = 1 if whole else 16
@@ -402,15 +414,14 @@ class ImportDialog(QDialog):
         for s in (self.w, self.h):
             s.valueChanged.connect(self.refresh)
             s.valueChanged.connect(lambda _, s=s: self._follow(s))
-        form.addRow(tr('Breite') if whole else tr('Breite (Vielfaches von {n})', n=step), self.w)
-        form.addRow(tr('Höhe'), self.h)
         self.lock = QToolButton()
-        self.lock.setText(tr('Seitenverhältnis sperren'))
-        self.lock.setToolTip(tr('Breite und Höhe ändern sich nur gemeinsam, so wie es zur Form des Bildes passt'))
-        self.lock.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.lock.setAccessibleName(tr('Seitenverhältnis sperren'))
+        self.lock.setToolTip(tr('Seitenverhältnis sperren') + '\n'
+                             + tr('Breite und Höhe ändern sich nur gemeinsam, so wie es zur Form des Bildes passt'))
+        self.lock.setAutoRaise(True)
         self.lock.setCheckable(True)
         self.lock.toggled.connect(self._locked)
-        form.addRow('', self.lock)
+        form.addRow(*self._sides(form, tr('Breite') if whole else tr('Breite (Vielfaches von {n})', n=step)))
         self.fit = self._combo(form, tr('Anpassung'), FITS, options.fit)
         self.fit.activated.connect(lambda _: self.fit.currentData() != 'orig' or self.lock.setChecked(False))    # nothing is scaled
         self._setting = True
@@ -448,6 +459,25 @@ class ImportDialog(QDialog):
         self._show(0, tr('Original') + f' · {img.width()} × {img.height()}', img)
         self.show_result()
 
+    def _sides(self, form: QFormLayout, width: str) -> tuple[QWidget, QLayout]:
+        """Width and height as one row of the form, with the lock halfway between them."""
+        labels, fields = QWidget(), QGridLayout()
+        col = QVBoxLayout(labels)
+        col.setContentsMargins(0, 0, 0, 0)
+        gap = max(4, form.verticalSpacing())
+        col.setSpacing(gap)
+        fields.setVerticalSpacing(gap)
+        for i, (text, side) in enumerate(((width, self.w), (tr('Höhe'), self.h))):
+            label = QLabel(text)
+            label.setBuddy(side)
+            label.setFixedHeight(side.sizeHint().height())
+            label.setAlignment(form.labelAlignment() | Qt.AlignmentFlag.AlignVCenter)
+            col.addWidget(label)
+            fields.addWidget(side, i, 0)
+        fields.addWidget(self.lock, 0, 1, 2, 1, Qt.AlignmentFlag.AlignVCenter)
+        fields.setColumnStretch(0, 1)
+        return labels, fields
+
     def _combo(self, form: QFormLayout, text: str, entries, current) -> QComboBox:
         c = QComboBox()
         for key, title in entries:
@@ -484,7 +514,10 @@ class ImportDialog(QDialog):
                        self.depths.currentData() or self._start.depths, how, self.rest.isChecked(),
                        mask=self.mask.currentData() if self.masked and how not in ('image', 'layers') else 'exact',
                        inks=self._start.inks if self.inks.currentData() is None else self.inks.currentData(),
-                       keep=self.lock.isChecked())
+                       keep=self.lock.isChecked(), picked=self._picked())
+
+    def _picked(self) -> bool:
+        return self._start.picked or self.depths.currentData() not in (None, self._suggested)
 
     def _show_lock(self):
         self.lock.setIcon(theme.icon('object-locked' if self.lock.isChecked() else 'object-unlocked'))
@@ -522,6 +555,9 @@ class ImportDialog(QDialog):
         self.w.setValue(o.w)
         self.h.setValue(o.h)
         self._setting = False
+        if o.how == 'cicon' and not self._picked():
+            self._suggested = o.depths
+            self.depths.setCurrentIndex(self.depths.findData(o.depths))
         self.fit.setCurrentIndex(self.fit.findData(o.fit))
         self.dither.setCurrentIndex(self.dither.findData(o.dither))
         self.cutout.setChecked(o.cutout)

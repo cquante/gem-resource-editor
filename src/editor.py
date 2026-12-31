@@ -55,7 +55,7 @@ from translationdialog import LanguagesDialog, TranslationDialog
 from views import KEY, CategoryView, ElementTree, ErrorView, FileOverview, GoneView, NameDelegate, PrefixDialog
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.47'
+VERSION = '0.48'
 THREED = (('emutos', N_('Wie EmuTOS')), ('tos4', N_('Wie TOS 4.02 bis 4.04 (Falcon)')), ('', N_('Ohne, wie bis TOS 4.01')))
 TABLE_FILES = N_('Tabellen (*.csv *.CSV *.tsv *.txt);;Alle Dateien (*)')
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),
@@ -922,8 +922,8 @@ class MainWindow(QMainWindow):
 
             def defaults(k: str, img=img) -> imageimport.Options:
                 size = imageimport.default_size('image' if k in ('cicon', 'layers') and not kind else k, img, room)       # in a dialog as large as it is
-                return imageimport.default_options(img, *size, how=k, colors=16 if k == 'cicon' else 2,
-                                                   masked=k != 'image')
+                o = imageimport.default_options(img, *size, how=k, colors=16 if k == 'cicon' else 2, masked=k != 'image')
+                return replace(o, depths=imageimport.suggested_depths(img, o, self.pal)) if k == 'cicon' else o
 
             if options is not None and options.rest:
                 fresh = defaults(last)
@@ -932,6 +932,8 @@ class MainWindow(QMainWindow):
                 elif options.keep and last != 'cursor' and img.width() * shown.height() != img.height() * shown.width():
                     w, h = imageimport.in_proportion(img, max(options.w, options.h))       # as large, but in its own shape
                     options = replace(options, w=w, h=h)
+                if not options.picked:
+                    options = replace(options, depths=fresh.depths)
                 if options.fit == 'orig' and (img.width() > options.w or img.height() > options.h):
                     options = replace(options, fit='fit')
             else:
@@ -940,7 +942,9 @@ class MainWindow(QMainWindow):
                             else 'cicon' if self.doc.of_kind('cicon') else 'icon')
                 before, options = options, defaults(last)
                 if before is not None:
-                    options = replace(options, depths=before.depths, inks=before.inks, keep=before.keep)
+                    options = replace(options, inks=before.inks, keep=before.keep)
+                    if before.picked:
+                        options = replace(options, depths=before.depths, picked=True)
                 elif self.screen_mode.planes == 2:
                     options = replace(options, inks=0)
                 title = (tr('Bild einfügen') if not kind else self._new_text(kind) if kind in dict(create.KINDS)

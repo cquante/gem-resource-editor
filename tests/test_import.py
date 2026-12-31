@@ -10,7 +10,7 @@ import common
 from PyQt6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
 from PyQt6.QtGui import QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QImage, QPainter
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QLabel
 
 app = QApplication.instance() or QApplication(['test'])
 
@@ -20,6 +20,7 @@ import header  # noqa: E402
 import imageexport  # noqa: E402
 import imageimport  # noqa: E402
 import objecteditor  # noqa: E402
+import render  # noqa: E402
 import theme  # noqa: E402
 from document import Document, level_colors  # noqa: E402
 from imageimport import ImportDialog, Options, prepare, quantize  # noqa: E402
@@ -70,6 +71,22 @@ class Conversion(unittest.TestCase):
                              [(32, 13), (16, 40), (32, 43), (32, 32), (32, 1), (16, 64)])
             self.assertEqual([size(kind, *s) for s in ((64, 40), (20, 40))], [(64, 40), (32, 40)])     # small ones as they are
         self.assertEqual((size('image', 300, 120), size('cursor', 300, 120)), ((304, 120), (16, 16)))
+
+    def test_suggested_depths(self):
+        def stripes(*colors):
+            img = QImage(20 * len(colors), 30, QImage.Format.Format_ARGB32)
+            p = QPainter(img)
+            for i, c in enumerate(colors):
+                p.fillRect(20 * i, 0, 20, 30, QColor(c))
+            p.end()
+            return img
+        clear = QImage(40, 40, QImage.Format.Format_ARGB32)
+        clear.fill(0)
+        gem = ['#%06x' % render.pen_rgb(common.PAL, pen) for pen in range(16)]
+        for depths, img in (((4,), stripes(*gem)), ((4,), stripes('white', 'red')), ((4,), clear), ((4,), picture(2000, 900)),
+                            ((8,), stripes('white', '#e6b442')), ((8,), stripes('white', '#2d7d41')), ((8,), ramp(100, 50))):
+            o = imageimport.default_options(img, *imageimport.default_size('cicon', img), 'cicon', 16, True)
+            self.assertEqual(imageimport.suggested_depths(img, o, common.PAL), depths)
 
     def test_extreme_sizes(self):
         for size in ((1, 1), (3000, 1), (1, 3000), (17, 900)):
@@ -257,6 +274,32 @@ class DragAndDrop(unittest.TestCase):
         self.drop(self.files((30, 30), (90, 50), (2000, 1000)), self.at(('category', 'image')))
         self.assertEqual((self.count('image'), len(self.dialogs)), (m + 3, 4))
         self.assertEqual([(e.state.w, e.state.h) for e in self.w.doc.of_kind('image')[-3:]], [(32, 30), (96, 50), (640, 320)])
+
+    def test_depths_are_suggested_until_chosen(self):
+        def orange(w, h):
+            img = QImage(w, h, QImage.Format.Format_ARGB32)
+            img.fill(QColor('#e6b442'))
+            QPainter(img).fillRect(0, 0, w, h // 3, QColor('#2d7d41'))
+            return img
+        made = lambda n: [[lv.planes for lv in e.state.levels[1:]] for e in self.w.doc.of_kind('cicon')[-n:]]
+        few, many = ('few.png', picture(40, 40)), ('many.png', orange(40, 40))
+        self.w.insert_images('cicon', [few, many, few])
+        self.assertEqual(made(3), [[4], [8], [4]])
+        self.adjust = lambda dlg: dlg.rest.setChecked(True) or True
+        self.w.insert_images('cicon', [few, many])
+        self.assertEqual(made(2), [[4], [8]])
+        self.adjust = lambda dlg: '1/3' not in dlg.windowTitle() or dlg.depths.setCurrentIndex(2) or True
+        self.w.insert_images('cicon', [few, many, few])                  # chosen once, it stays
+        self.assertEqual(made(3), [[4, 8]] * 3)
+
+        def change(dlg):
+            self.assertEqual((dlg.how.currentData(), dlg.depths.currentData()), ('icon', (4,)))
+            dlg.how.setCurrentIndex(dlg.how.findData('cicon'))
+            dlg.how.activated.emit(0)
+            return True
+        self.adjust = change
+        self.w.insert_images('icon', [many])
+        self.assertEqual(made(1), [[8]])
 
     def test_shape_of_the_picture(self):
         self.drop(self.files((300, 120)), self.at(('category', 'cicon')))
@@ -622,6 +665,13 @@ class DragAndDrop(unittest.TestCase):
         size = lambda dlg: (dlg.w.value(), dlg.h.value())
         dlg = dialog(300, 120)
         self.assertTrue(dlg.lock.isChecked() and dlg.options().keep)
+        dlg.show()
+        app.processEvents()
+        mid = lambda w: w.mapTo(dlg, w.rect().center()).y()
+        self.assertAlmostEqual(mid(dlg.lock), (mid(dlg.w) + mid(dlg.h)) / 2, delta=1)
+        labels = {x.buddy(): x for x in dlg.findChildren(QLabel) if x.buddy() in (dlg.w, dlg.h)}
+        self.assertTrue(all(abs(mid(labels[s]) - mid(s)) <= 1 for s in (dlg.w, dlg.h)))
+        dlg.hide()
         seen = [size(dlg)]
         for side in (dlg.w, dlg.w, dlg.h, dlg.h):                        # the arrows of both do the same
             side.stepUp()
