@@ -260,7 +260,7 @@ Im Testmodus löst Alt mit dem unterstrichenen Buchstaben das Objekt aus, Strg+Z
 Falcon setzt den Text von Bedienelementen (`FL3DACT`) etwas anders, zeichnet um Hintergründe (`FL3DBAK`) mit `OUTLINED` außen eine
 helle Linie und kennt weder gezeichnete Trennlinien noch unterstrichene Titel. „Ohne“ steht für alle älteren Fassungen; bis TOS 4.01
 bleiben die 3D-Flags ohne Wirkung. Auch Alerts richten sich danach, denn Ataris TOS teilt den Kasten anders auf als EmuTOS. Die
-Symbole darin sind immer die von EmuTOS.
+Symbole darin sind immer die von EmuTOS. Einfarbige Icons ohne Text bekommen in Ataris TOS trotzdem dessen Hintergrund.
 
 ### Ausprobieren
 

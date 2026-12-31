@@ -378,6 +378,15 @@ class Screen:
         return Rendered(self.w, self.h, None, describe, indexed=(px, cov, hp), hit=hit)
 
 
+def turned(x: int, y: int, w: int, h: int) -> tuple[int, int, int, int]:
+    """The VDI fills between two corners in any order; without width or height the second one comes before the first."""
+    if w <= 0:
+        x, w = x + w - 1, 2 - w
+    if h <= 0:
+        y, h = y + h - 1, 2 - h
+    return x, y, w, h
+
+
 class Drawer:
     """Drawing environment: resolution, 3D settings, object drawing routine."""
 
@@ -509,8 +518,8 @@ class Drawer:
 
         if not (state & WHITEBAK and bg == WHITE):
             scr.blit(mask, px, py, bg)
-            if item.text_raw:
-                scr.gr_rect(fg if (cicon is not None and state & SELECTED) else bg, IP_SOLID, pt)
+            if item.text_raw or self.atari and item.kind == 'icon':            # Atari's TOS does so without a text, too
+                scr.gr_rect(fg if (cicon is not None and state & SELECTED) else bg, IP_SOLID, turned(*pt))
 
         if cicon is not None:
             scr.blit_or(self.cicon_values(cicon, data, mask), pw, ph, px, py)

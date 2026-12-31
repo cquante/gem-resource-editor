@@ -250,6 +250,7 @@ In the test mode, Alt with the underlined letter triggers the object, Ctrl+Z the
 activators (`FL3DACT`) a little differently, has a light outer line around backgrounds (`FL3DBAK`) with `OUTLINED`, and draws neither
 separator lines nor underlined titles. “None” is for all older versions; up to TOS 4.01 the 3D flags have no effect.
 Alerts follow this choice, too: Atari's TOS divides the box differently from EmuTOS. The icons are always those of EmuTOS.
+Monochrome icons without a text still get its background in Atari's TOS.
 
 ### Trying it out
 

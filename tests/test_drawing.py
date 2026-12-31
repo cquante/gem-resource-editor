@@ -4,10 +4,11 @@ import unittest
 
 import common
 import alerts
+import create
 import dialogs
 import editor
 import objdraw
-from objdraw import DISABLED, FL3DACT, G_BOXCHAR, G_STRING, SELECTED, Drawer, Obj, Screen
+from objdraw import DISABLED, FL3DACT, G_BOXCHAR, G_CICON, G_ICON, G_STRING, SELECTED, Drawer, Obj, Screen
 from PyQt6.QtWidgets import QApplication
 
 app = QApplication.instance() or QApplication([])
@@ -41,6 +42,25 @@ class Drawing(unittest.TestCase):
         for n in range(1, 7):
             rows = {y for y, _ in self.ink(Obj(G_STRING, w=48, h=16, state=DISABLED, text=b'-' * n))}
             self.assertEqual(rows == {8}, n > 3, n)
+
+    def test_background_of_icon_texts(self):
+        """Atari's TOS draws it even if there is no text, but not for color icons. No width or height means two pixels."""
+        def white(kind, text, w, h, look):
+            mode = objdraw.SCREEN_MODES['vga16']
+            scr = Screen(80, 48, mode)
+            scr.fill(0, 0, 80, 48, objdraw.BLACK, objdraw.FIS_SOLID)
+            state = create.image_state(kind, 16, 16).with_props(text=text, xtext=8, ytext=20, wtext=w, htext=h)
+            Drawer(mode, look).draw(scr, Obj(G_ICON if kind == 'icon' else G_CICON, 0, 0, 80, 48, icon=state.item(0)))
+            spots = [(i % 80, i // 80) for i, v in enumerate(scr.px) if v == objdraw.WHITE]
+            return (min(x for x, _ in spots), min(y for _, y in spots), max(x for x, _ in spots) + 1, max(y for _, y in spots) + 1) if spots else None
+        for look in ('tos4', ''):
+            self.assertEqual(white('icon', b'', 48, 8, look), (8, 20, 56, 28))
+            self.assertEqual(white('icon', b'', 0, 8, look), (7, 20, 9, 28))
+            self.assertIsNone(white('cicon', b'', 48, 8, look))
+        for look in ('emutos', False):
+            self.assertIsNone(white('icon', b'', 48, 8, look))
+        for look in ('tos4', '', 'emutos', False):
+            self.assertEqual(white('icon', b'A', 48, 0, look), (8, 19, 56, 21))
 
     def test_text_of_3d_objects(self):
         """In indicators the text stays, in activators it is one pixel higher, or one to the right if selected."""
