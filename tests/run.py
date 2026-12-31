@@ -23,6 +23,6 @@ for name, p in runs:
     out = p.communicate()[0]
     failed += p.returncode != 0
     print(f'{time.time() - start:5.1f} s {"ok    " if p.returncode == 0 else "FEHLER"} {name}: {out.strip().splitlines()[-1] if out.strip() else ""}')
-    if p.returncode:
+    if p.returncode or name == 'test_corpus.py' and os.environ.get('RSC_CORPUS'):       # what was skipped, too
         print(out)
 sys.exit(bool(failed))

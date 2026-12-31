@@ -787,6 +787,16 @@ def parse_def(data: bytes, what: str = 'DEF') -> DefNames:
     return names
 
 
+def dfn_kind(typ: int, flag: int) -> int | None:
+    """
+    Kind of a tree or free element in a DFN file, as in DEF; None if the type is not known.
+    Some files have the types of DEF for free strings and images, 5 and 6, instead of 1 and 2 with a flag.
+    """
+    if typ == 2:
+        return DEF_IMAGE if flag else DEF_MENU
+    return {1: DEF_STRING, 3: DEF_DIALOG, 4: DEF_ALERT, 5: DEF_STRING, 6: DEF_IMAGE}.get(typ)
+
+
 def parse_dfn(data: bytes) -> DefNames:
     """
     *.DFN, a simplified form of DEF (EmuTOS tools/erd.c, load_dfn): word count
@@ -794,7 +804,8 @@ def parse_dfn(data: bytes) -> DefNames:
       +0 (leading bytes, the count in the first entry) · +2 object · +3 tree · +4 type ·
       +5 flag · +6 name (8 characters)
     Type 0 object, 1 free string, 2 menu (flag 0) or free image (flag ≠ 0),
-    3 dialog, 4 alert. Trees and free elements: index = tree·256 + object.
+    3 dialog, 4 alert; in some files also 5 free string, 6 free image (see dfn_kind).
+    Trees and free elements: index = tree·256 + object.
     """
     r = Reader(data, little=True)
     count = r.w(0)
@@ -805,18 +816,18 @@ def parse_dfn(data: bytes) -> DefNames:
         e = i * 14
         obj, tree, typ, ind = data[e + 2], data[e + 3], data[e + 4], data[e + 5]
         name = data[e + 6:e + 14].split(b'\0', 1)[0].decode('latin-1')
-        index = tree << 8 | obj
+        index, kind = tree << 8 | obj, dfn_kind(typ, ind)
         if not name:
             continue
         if typ == 0:
             names.objects[(tree, obj)] = name
-        elif typ in (1, 4):
+        elif kind in (DEF_ALERT, DEF_STRING):
             names.strings[index] = name
-        elif typ == 2 and ind:
+        elif kind == DEF_IMAGE:
             names.images[index] = name
-        elif typ in (2, 3):
+        elif kind is not None:
             names.trees[index] = name
-            names.tree_types[index] = DEF_MENU if typ == 2 else DEF_DIALOG
+            names.tree_types[index] = kind
     return names
 
 

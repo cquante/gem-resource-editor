@@ -128,13 +128,18 @@ def _table(data: bytes, size: int, up: Update, little: bool) -> bytes:
     order = 'little' if little else 'big'
     count = int.from_bytes(data[:2], order)
     at, name_at = (0, 4) if little else (2, 6)                 # word: number, or tree · 256 + object
-    out = []
+    out, def_types = [], False                                 # DFN with the types of DEF, see rsc.dfn_kind()
     for i in range(count):
         e = bytearray(data[2 + i * size:2 + (i + 1) * size])
         index = int.from_bytes(e[at:at + 2], order)
         if little:
-            is_obj = e[2] == 0
-            kind = {1: rsc.DEF_STRING, 4: rsc.DEF_ALERT, 2: rsc.DEF_IMAGE if e[3] else rsc.DEF_MENU}.get(e[2], rsc.DEF_DIALOG)
+            is_obj, kind = e[2] == 0, rsc.dfn_kind(e[2], e[3])
+            def_types |= e[2] in (5, 6)
+            if not is_obj and kind is None:
+                if up.moves:
+                    raise ValueError(e[2])                     # whose number is it?
+                out.append(bytes(e))
+                continue
         else:
             is_obj, kind = e[4] == 1, e[5]
         table = 'object' if is_obj else table_of(kind)
@@ -151,7 +156,8 @@ def _table(data: bytes, size: int, up: Update, little: bool) -> bytes:
         out = [e.ljust(size, b'\0') for e in out]
         number = _number(table, index, obj).to_bytes(2, order)
         if little:
-            types = {rsc.DEF_MENU: (2, 0), rsc.DEF_IMAGE: (2, 1), rsc.DEF_STRING: (1, 0), rsc.DEF_ALERT: (4, 0)}
+            types = {rsc.DEF_MENU: (2, 0), rsc.DEF_ALERT: (4, 0), rsc.DEF_STRING: (5 if def_types else 1, 0),
+                     rsc.DEF_IMAGE: (6, 0) if def_types else (2, 1)}
             head = number + bytes((0, 0) if table == 'object' else types.get(kind, (3, 0)))
         else:
             head = bytes(2) + number + bytes((1, 0) if table == 'object' else (0, kind))

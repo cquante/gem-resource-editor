@@ -3,6 +3,7 @@
 import re
 import struct
 import unittest
+from pathlib import Path
 
 import common
 import create
@@ -89,6 +90,62 @@ class Structure(unittest.TestCase):
                 self.assertEqual(p.read_bytes()[-4:], data[-4:])
                 doc.edit(el, objtree.delete(el.state, 7))
                 self.assertEqual(namefiles.patch(p, namefiles.Moves()), p.read_bytes())
+
+    def dfn(self, *entries: tuple[int, int, int, bytes]) -> tuple[Document, Path]:
+        """The sample with a DFN file next to it; entries: number, type, flag, name. The last one is cut short, as usual."""
+        doc = document()
+        p = doc.path.with_suffix('.dfn')
+        p.write_bytes(struct.pack('<H', len(entries)) + b''.join(
+            struct.pack('<HBB', n, typ, flag) + name.ljust(8, b'\0') + b'\0\0' for n, typ, flag, name in entries)[:-2])
+        return Document(doc.path), p
+
+    def entries(self, p: Path) -> list[tuple[int, int, int, bytes]]:
+        data = p.read_bytes()
+        return [struct.unpack_from('<HBB8s', data, 2 + 14 * i) for i in range(int.from_bytes(data[:2], 'little'))]
+
+    def test_dfn_with_the_types_of_def(self):
+        """5 and 6 for free strings and images: they are no trees, and new entries look like the others."""
+        doc, p = self.dfn((0, 3, 0, b'FORM1'), (1, 2, 0, b'MENU2'), (1, 5, 0, b'STRNG2'), (0, 6, 0, b'IMAGE1'))
+        self.assertEqual((doc.names.trees, doc.names.strings, doc.names.images),
+                         ({0: 'FORM1', 1: 'MENU2'}, {1: 'STRNG2'}, {0: 'IMAGE1'}))
+        doc.delete(doc.trees[0])                                 # the numbers of strings and images are others than those of trees
+        doc.save()
+        self.assertEqual(doc.name_notes, [])
+        name = lambda s: s.ljust(8, b'\0')
+        self.assertEqual(self.entries(p), [(0, 2, 0, name(b'MENU2')), (1, 5, 0, name(b'STRNG2')), (0, 6, 0, name(b'IMAGE1'))])
+        doc.delete(doc.of_kind('alert')[0])
+        doc.rename(create.create(doc, 'string'), 'NEU')
+        doc.rename(create.create(doc, 'image'), 'BILD')
+        doc.save()
+        self.assertEqual(doc.name_notes, [])
+        self.assertEqual(sorted(self.entries(p)), sorted([
+            (0, 2, 0, name(b'MENU2')), (0, 5, 0, name(b'STRNG2')), (0, 6, 0, name(b'IMAGE1')),
+            (1, 5, 0, name(b'NEU')), (1, 6, 0, name(b'BILD'))]))
+
+    def test_dfn_with_an_unknown_type(self):
+        """Whose number it is, nobody knows: names can change, numbers cannot."""
+        doc, p = self.dfn((0, 3, 0, b'FORM1'), (0, 9, 0, b'WHAT'), (1, 1, 0, b'STRNG2'))
+        doc.rename(doc.trees[0], 'HAUPT')
+        doc.save()
+        self.assertEqual((doc.name_notes, [e[3].rstrip(b'\0') for e in self.entries(p)]), ([], [b'HAUPT', b'WHAT', b'STRNG2']))
+        before = p.read_bytes()
+        doc.delete(doc.trees[0])
+        doc.save()
+        self.assertEqual((len(doc.name_notes), p.read_bytes()), (1, before))
+
+    def test_menu_without_a_type_in_the_name_file(self):
+        """Early RCS write 0, “unknown”, for all trees: the objects tell what is a menu."""
+        for typ, kinds in ((0, ['dialog', 'menu']), (3, ['dialog', 'dialog'])):
+            doc = document()
+            p = doc.path.with_suffix('.def')
+            p.write_bytes(struct.pack('>H', 2) + b''.join(
+                struct.pack('>HHBB', 0, n, 0, typ) + name.ljust(10, b'\0') for n, name in enumerate((b'FORM', b'BAR'))))
+            doc = Document(doc.path)
+            self.assertEqual([t.kind for t in doc.trees], kinds)
+            self.assertEqual([t.name for t in doc.trees], ['FORM', 'BAR'])
+            doc.delete(doc.trees[0])
+            doc.save()
+            self.assertEqual((doc.name_notes, rsc.parse_names(p).tree_types), ([], {0: typ}))
 
     def test_unknown_name_file_is_reported(self):
         doc = document()

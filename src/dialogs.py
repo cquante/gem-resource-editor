@@ -18,7 +18,7 @@ import extobj
 import objinfo
 from objdraw import (ADJ3DOUT, ADJ3DSTD, BLACK, FL3DOBJ, G_BOX, G_IBOX, G_IMAGE, G_SHORTCUT, G_STRING, G_TITLE, HIDETREE,
                      MAX_DEPTH, OUTLINED, SHADOWED, Drawer, Obj, Screen, ScreenMode)
-from rsc import DEF_MENU, DefNames, Object, Tree
+from rsc import DEF_MENU, DEF_UNKNOWN, DefNames, Object, Tree
 
 MAX_SIZE = 2048            # largest image edge; limits broken coordinates
 MENU_GAP = 12              # gap between menu boxes placed side by side
@@ -174,8 +174,8 @@ def menu_parts(tree: Tree) -> tuple[Object, Object, list[Object]] | None:
 
 
 def is_menu(tree: Tree, names: DefNames | None = None) -> bool:
-    if names and tree.index in names.tree_types and names.tree_types[tree.index] != DEF_MENU:
-        return False
+    if names and names.tree_types.get(tree.index, DEF_UNKNOWN) not in (DEF_UNKNOWN, DEF_MENU):
+        return False                                 # early RCS write “unknown” for all trees
     return menu_parts(tree) is not None
 
 

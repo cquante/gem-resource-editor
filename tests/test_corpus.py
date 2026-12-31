@@ -20,10 +20,7 @@ from writer import WriteError
 
 def check(path: str) -> str:
     """Empty if everything is right, otherwise the complaint."""
-    try:
-        doc = Document(path)
-    except rsc.RscError:
-        return ''
+    doc = Document(path)
     data = doc.data
     if doc.build() != data:
         return 'unverändert nicht identisch'
@@ -246,26 +243,53 @@ def check_clip(path: str) -> str:
 
 
 CHECKS = (check, check_structure, check_elements, check_clip)
+REFUSED = 'Es wurde nichts geschrieben'
+
+
+def look(path: str) -> tuple[str, bool]:
+    """Why the file cannot be read (empty: it can), and whether it refers to data behind its end."""
+    try:
+        return '', any('außerhalb der Datei' in w for w in rsc.parse(Path(path).read_bytes()).warnings)
+    except rsc.RscError as e:
+        return str(e), False
 
 
 def run(job: tuple[int, str]) -> str:
-    return CHECKS[job[0]](job[1])
+    """One check of one file; an exception must not end the others."""
+    try:
+        return CHECKS[job[0]](job[1])
+    except Exception as e:
+        return f'{CHECKS[job[0]].__name__}: {e!r} {traceback.format_exc().splitlines()[-3:-1]}'
+
+
+def listed(title: str, lines: list[str]) -> None:
+    if lines:
+        print(f'{len(lines)} {title}:', *lines, sep='\n  ')
 
 
 class Corpus(unittest.TestCase):
     @unittest.skipUnless(os.environ.get('RSC_CORPUS'), 'RSC_CORPUS nicht gesetzt')
     def test_corpus(self):
         files = {}
-        for d in os.environ['RSC_CORPUS'].split(':'):
-            for folder, _, names in os.walk(Path(d).expanduser()):
+        folders = [Path(d).expanduser() for d in os.environ['RSC_CORPUS'].split(':')]
+        self.assertEqual([str(d) for d in folders if not d.is_dir()], [], 'Ordner nicht gefunden')
+        for d in folders:
+            for folder, _, names in os.walk(d):
                 for f in (Path(folder, n) for n in names if n.lower().endswith('.rsc')):
                     if f.is_file():
                         files.setdefault(hashlib.sha1(f.read_bytes()).digest(), str(f))
         # every check on its own, the largest files first, two processors left for others
-        jobs = [(i, f) for f in sorted(files.values(), key=os.path.getsize, reverse=True) for i in range(len(CHECKS))]
+        paths = sorted(files.values(), key=os.path.getsize, reverse=True)
         with ProcessPoolExecutor(max(1, min(6, (os.cpu_count() or 3) - 2))) as ex:
-            bad = [f'{f}: {r}' for (_, f), r in zip(jobs, ex.map(run, jobs)) if r]
-        print(f'{len(files)} echte Dateien geprüft')
+            looks = dict(zip(paths, ex.map(look, paths, chunksize=16)))
+            jobs = [(i, f) for f in paths if not looks[f][0] for i in range(len(CHECKS))]
+            found = [(f, r) for (_, f), r in zip(jobs, ex.map(run, jobs)) if r]
+        # what is cut off cannot be written completely; refusing to do so is right, anything else is not
+        refused = [(f, r) for f, r in found if looks[f][1] and REFUSED in r]
+        bad = [f'{f}: {r}' for f, r in found if (f, r) not in refused]
+        listed('Dateien nicht lesbar, übersprungen', [f'{f}: {why}' for f, (why, _) in looks.items() if why])
+        listed('Dateien verweisen hinter ihr Ende, Speichern abgelehnt', sorted({f for f, _ in refused}))
+        print(f'{len(files) - sum(bool(why) for why, _ in looks.values())} echte Dateien geprüft')
         self.assertEqual(bad, [], '\n' + '\n'.join(bad))
 
 
