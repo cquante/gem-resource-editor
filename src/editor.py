@@ -55,7 +55,7 @@ from translationdialog import LanguagesDialog, TranslationDialog
 from views import KEY, CategoryView, ElementTree, ErrorView, FileOverview, GoneView, NameDelegate, PrefixDialog
 
 APP_NAME = N_('GEM-RSC-Editor')
-VERSION = '0.49'
+VERSION = '0.50'
 THREED = (('emutos', N_('Wie EmuTOS')), ('tos4', N_('Wie TOS 4.02 bis 4.04 (Falcon)')), ('', N_('Ohne, wie bis TOS 4.01')))
 TABLE_FILES = N_('Tabellen (*.csv *.CSV *.tsv *.txt);;Alle Dateien (*)')
 CATEGORIES = (('menu', N_('Menüs')), ('dialog', N_('Dialoge')), ('alert', N_('Alerts|Kategorie')), ('string', N_('Strings|Kategorie')),

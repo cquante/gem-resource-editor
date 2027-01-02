@@ -25,8 +25,8 @@ def name_files() -> dict[str, bytes]:
     defs = [entry(0, 0, 3, b'DIALOG')] + [entry(n, 1, 0, name) for n, name in objs] + [entry(1, 0, 5, b'FREI')]
     table = struct.pack('>H', len(defs)) + b''.join(defs)
     dfn = struct.pack('<H', 5) + b''.join(
-        bytes((o, 0, t, 0)) + n.ljust(8, b'\0') + b'\0\0' for o, t, n in
-        [(0, 3, b'DIALOG')] + [(o, 0, n) for o, n in objs] + [(1, 1, b'FREI')])
+        bytes((o, 0, t, f)) + n.ljust(8, b'\0') + b'\0\0' for o, t, f, n in
+        [(0, 3, 0, b'DIALOG')] + [(o, 0, 1, n) for o, n in objs] + [(1, 1, 1, b'FREI')])
     hrd = b'\0\1' + bytes(6) + b''.join(
         struct.pack('>BBHH', t, 0, tree, o) + n + b'\0' for t, tree, o, n in
         [(0, 0, 0, b'DIALOG')] + [(5, 0, o, n) for o, n in objs] + [(3, 1, 0, b'FREI')]) + b'\6\0\0\0\0\0'
@@ -180,9 +180,32 @@ class Structure(unittest.TestCase):
             (0, 2, 0, name(b'MENU2')), (0, 5, 0, name(b'STRNG2')), (0, 6, 0, name(b'IMAGE1')),
             (1, 5, 0, name(b'NEU')), (1, 6, 0, name(b'BILD'))]))
 
+    def test_dfn_with_panels(self):
+        """Without the flag, type 1 is a tree, as in the files of Atari's own sources and of ObjectGEM."""
+        doc, p = self.dfn((0, 1, 0, b'FORM1'), (1, 2, 0, b'MENU2'), (1, 1, 1, b'STRNG2'), (0, 2, 1, b'IMAGE1'))
+        self.assertEqual((doc.names.trees, doc.names.strings, doc.names.images),
+                         ({0: 'FORM1', 1: 'MENU2'}, {1: 'STRNG2'}, {0: 'IMAGE1'}))
+        self.assertEqual([e.name for e in doc.trees[:2]], ['FORM1', 'MENU2'])
+        doc.rename(doc.trees[0], 'HAUPT')
+        doc.rename(create.create(doc, 'string'), 'NEU')
+        doc.save()
+        name = lambda s: s.ljust(8, b'\0')
+        new = [n for n, text in rsc.parse_names(p).strings.items() if text == 'NEU'][0]
+        self.assertEqual(doc.name_notes, [])
+        self.assertEqual(self.entries(p), [(0, 1, 0, name(b'HAUPT')), (1, 2, 0, name(b'MENU2')), (1, 1, 1, name(b'STRNG2')),
+                                           (0, 2, 1, name(b'IMAGE1')), (new, 1, 1, name(b'NEU'))])
+
+    def test_dfn_with_strings_of_version_0_49(self):
+        """They had no flag. Where a menu or dialog has the same number, it must be a string, and gets the flag when written."""
+        doc, p = self.dfn((0, 3, 0, b'FORM1'), (1, 2, 0, b'MENU2'), (1, 1, 0, b'STRNG2'))
+        self.assertEqual((doc.names.trees, doc.names.strings), ({0: 'FORM1', 1: 'MENU2'}, {1: 'STRNG2'}))
+        doc.rename(doc.trees[0], 'HAUPT')
+        doc.save()
+        self.assertEqual((doc.name_notes, self.entries(p)[2][:3]), ([], (1, 1, 1)))
+
     def test_dfn_with_an_unknown_type(self):
         """Whose number it is, nobody knows: names can change, numbers cannot."""
-        doc, p = self.dfn((0, 3, 0, b'FORM1'), (0, 9, 0, b'WHAT'), (1, 1, 0, b'STRNG2'))
+        doc, p = self.dfn((0, 3, 0, b'FORM1'), (0, 9, 0, b'WHAT'), (1, 1, 1, b'STRNG2'))
         doc.rename(doc.trees[0], 'HAUPT')
         doc.save()
         self.assertEqual((doc.name_notes, [e[3].rstrip(b'\0') for e in self.entries(p)]), ([], [b'HAUPT', b'WHAT', b'STRNG2']))

@@ -805,11 +805,23 @@ def parse_def(data: bytes, what: str = 'DEF') -> DefNames:
 def dfn_kind(typ: int, flag: int) -> int | None:
     """
     Kind of a tree or free element in a DFN file, as in DEF; None if the type is not known.
-    Some files have the types of DEF for free strings and images, 5 and 6, instead of 1 and 2 with a flag.
+    The flag tells free elements from trees: 1 is a panel or a free string, 2 a menu or a free image.
+    Some files have the types of DEF for free strings and images, 5 and 6, instead.
     """
-    if typ == 2:
-        return DEF_IMAGE if flag else DEF_MENU
-    return {1: DEF_STRING, 3: DEF_DIALOG, 4: DEF_ALERT, 5: DEF_STRING, 6: DEF_IMAGE}.get(typ)
+    if typ in (1, 2):
+        return ((DEF_PANEL, DEF_MENU), (DEF_STRING, DEF_IMAGE))[bool(flag)][typ - 1]
+    return {3: DEF_DIALOG, 4: DEF_ALERT, 5: DEF_STRING, 6: DEF_IMAGE}.get(typ)
+
+
+def dfn_kinds(data: bytes) -> list[int | None]:
+    """
+    The kind of every entry of a DFN file, see dfn_kind(); objects are None as well.
+    This program wrote free strings without the flag up to version 0.49. They show where the same number
+    also belongs to a menu or dialog.
+    """
+    entries = [data[2 + i * 14:6 + i * 14] for i in range(int.from_bytes(data[:2], 'little'))]
+    trees = {e[:2] for e in entries if e[2] == 3 or e[2] == 2 and not e[3]}
+    return [DEF_STRING if e[2] == 1 and e[:2] in trees else dfn_kind(e[2], e[3]) for e in entries]
 
 
 def parse_dfn(data: bytes) -> DefNames:
@@ -818,20 +830,20 @@ def parse_dfn(data: bytes) -> DefNames:
     (little-endian), entries of 14 bytes from offset 0, that is with 2 leading bytes:
       +0 (leading bytes, the count in the first entry) · +2 object · +3 tree · +4 type ·
       +5 flag · +6 name (8 characters)
-    Type 0 object, 1 free string, 2 menu (flag 0) or free image (flag ≠ 0),
-    3 dialog, 4 alert; in some files also 5 free string, 6 free image (see dfn_kind).
+    Type 0 object, 1 panel (flag 0) or free string (flag ≠ 0), 2 menu (flag 0) or free image
+    (flag ≠ 0), 3 dialog, 4 alert; in some files also 5 free string, 6 free image (see dfn_kind).
     Trees and free elements: index = tree·256 + object.
     """
     r = Reader(data, little=True)
     count = r.w(0)
     if count * 14 > r.len:
         raise RscError(tr('{what}-Datei: Anzahl der Einträge passt nicht zur Dateigröße', what='DFN'))
-    names, strange = DefNames({}, {}), 0
+    names, strange, kinds = DefNames({}, {}), 0, dfn_kinds(data)
     for i in range(count):
         e = i * 14
-        obj, tree, typ, ind = data[e + 2], data[e + 3], data[e + 4], data[e + 5]
+        obj, tree, typ = data[e + 2], data[e + 3], data[e + 4]
         name = data[e + 6:e + 14].split(b'\0', 1)[0].decode('latin-1')
-        index, kind = tree << 8 | obj, dfn_kind(typ, ind)
+        index, kind = tree << 8 | obj, kinds[i]
         if typ and kind is None:
             strange += 1
         elif not name:
